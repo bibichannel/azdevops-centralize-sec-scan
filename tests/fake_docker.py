@@ -60,6 +60,12 @@ def main(argv):
     elif entrypoint == "trivy":
         out = host(value("--output"))
         out.write_text(json.dumps({"Results": []}) if tool_args[0] == "fs" else '{"runs": []}')
+    elif entrypoint == "checkov":
+        out_dir = host(value("--output-file-path"))
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "results_sarif.sarif").write_text(
+            os.environ.get("FAKE_SARIF_OUTPUT", json.dumps({"version": "2.1.0", "runs": [{"tool": {"driver": {"name": "checkov"}}, "results": []}]}))
+        )
     return int(os.environ.get("FAKE_DOCKER_EXIT", "0"))
 
 

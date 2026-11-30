@@ -82,6 +82,7 @@ class GateTestCase(unittest.TestCase):
         self.exceptions = self.dir / "exceptions.yaml"
         self.exceptions.write_text("exceptions: []\n")
         self.policy = POLICY
+        self.tools_dir = ROOT / "tools"
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -106,15 +107,19 @@ class GateTestCase(unittest.TestCase):
         self.policy = self.dir / "policy.yaml"
         self.policy.write_text(textwrap.dedent(text))
 
-    def run_gate(self, mode="pr", extra=None, env_azure=False):
+    def run_gate(self, mode="pr", extra=None, env_azure=False, tools=None, repo="dev-01"):
         argv = [
             "--policy", str(self.policy),
             "--exceptions", str(self.exceptions),
+            "--tools-dir", str(self.tools_dir),
             "--reports-dir", str(self.reports),
             "--mode", mode,
-            "--repo-name", "YourProject/dev-01",
+            "--repo-name", repo,
             "--today", TODAY,
-        ] + (extra or [])
+        ]
+        if "--validate-only" not in (extra or []):
+            argv += ["--tools", " ".join(tools or ["gitleaks", "semgrep", "trivy"])]
+        argv += extra or []
         out, err = io.StringIO(), io.StringIO()
         old = gate.os.environ.get("TF_BUILD")
         if env_azure:
@@ -175,6 +180,8 @@ class TestDecisions(GateTestCase):
             version: 1
             enforcement: {pr: audit, ci: enforce, full: enforce}
             tools:
+              gitleaks: {}
+              semgrep: {}
               trivy: {fail_on: [CRITICAL]}
             """
         )
@@ -189,6 +196,8 @@ class TestDecisions(GateTestCase):
             """
             version: 1
             tools:
+              gitleaks: {}
+              semgrep: {}
               trivy: {fail_on: [CRITICAL, HIGH], unfixed_is_warning: true}
             """
         )
@@ -202,6 +211,8 @@ class TestDecisions(GateTestCase):
             """
             version: 1
             tools:
+              gitleaks: {}
+              semgrep: {}
               trivy: {enabled: false}
             """
         )
@@ -224,7 +235,7 @@ class TestFailClosed(GateTestCase):
         self.assertEqual(self.run_gate(), 2)
 
     def test_scanner_error_is_error_even_in_audit(self):
-        self.write_policy("version: 1\nenforcement: {pr: audit}\n")
+        self.write_policy("version: 1\nenforcement: {pr: audit}\ntools: {gitleaks: {}, semgrep: {}, trivy: {}}\n")
         self.clean_reports()
         self.write_report("semgrep", {"results": []}, status="2")
         self.assertEqual(self.run_gate(), 2)
@@ -357,6 +368,175 @@ class TestOutput(GateTestCase):
         self.write_report("trivy", TRIVY_CRITICAL)
         self.run_gate(env_azure=False)
         self.assertNotIn("##vso", self.stdout)
+
+
+CHECKOV_SARIF = {
+    "version": "2.1.0",
+    "runs": [
+        {
+            "tool": {
+                "driver": {
+                    "name": "checkov",
+                    "rules": [
+                        {"id": "CKV_DOCKER_2", "shortDescription": {"text": "Ensure HEALTHCHECK"}},
+                        {"id": "CKV_AZURE_1", "properties": {"security-severity": "9.1"}},
+                        {"id": "CKV_K8S_1", "defaultConfiguration": {"level": "note"}},
+                    ],
+                }
+            },
+            "results": [
+                {
+                    "ruleId": "CKV_DOCKER_2",
+                    "ruleIndex": 0,
+                    "level": "error",
+                    "message": {"text": "Ensure that HEALTHCHECK instructions have been added"},
+                    "locations": [{"physicalLocation": {"artifactLocation": {"uri": "Dockerfile"}, "region": {"startLine": 1}}}],
+                },
+                {
+                    "ruleId": "CKV_AZURE_1",
+                    "message": {"text": "critical by score"},
+                    "locations": [{"physicalLocation": {"artifactLocation": {"uri": "/src/infra/main.tf"}, "region": {"startLine": 7}}}],
+                    "suppressions": [{"kind": "inSource"}],
+                },
+                {"ruleId": "CKV_K8S_1", "message": {"text": "note level"}},
+            ],
+        }
+    ],
+}
+
+SARIF_POLICY = """
+version: 1
+tools:
+  gitleaks: {}
+  semgrep: {}
+  trivy: {}
+  checkov: {fail_on: [CRITICAL], warn_on: [HIGH, MEDIUM]}
+"""
+
+
+class TestSarifPlugins(GateTestCase):
+    TOOLS = ["gitleaks", "semgrep", "trivy", "checkov"]
+
+    def test_generic_sarif_severity_mapping(self):
+        self.write_policy(SARIF_POLICY)
+        self.clean_reports()
+        self.write_report("checkov", CHECKOV_SARIF)
+        self.assertEqual(self.run_gate(tools=self.TOOLS), 1)
+        by_rule = {f["rule_id"]: f for f in self.result["findings"]}
+        self.assertEqual(by_rule["CKV_AZURE_1"]["severity"], "CRITICAL")   # security-severity 9.1
+        self.assertEqual(by_rule["CKV_AZURE_1"]["status"], "blocking")
+        self.assertEqual(by_rule["CKV_AZURE_1"]["path"], "infra/main.tf")  # /src/ prefix stripped
+        self.assertEqual(by_rule["CKV_DOCKER_2"]["severity"], "HIGH")      # level error
+        self.assertEqual(by_rule["CKV_DOCKER_2"]["status"], "warning")
+        self.assertEqual(by_rule["CKV_K8S_1"]["severity"], "LOW")          # rule default level note
+        notes = (self.reports / "security-summary.md").read_text()
+        self.assertIn("tool-side suppression ignored", notes)
+
+    def test_sarif_exception_by_rule_and_path(self):
+        self.write_policy(SARIF_POLICY)
+        self.clean_reports()
+        self.write_report("checkov", CHECKOV_SARIF)
+        self.write_exceptions(
+            """
+            exceptions:
+              - {tool: checkov, id: CKV_AZURE_1, path: "infra/*.tf", reason: r, approved_by: a, expires: 2027-01-01}
+            """
+        )
+        self.assertEqual(self.run_gate(tools=self.TOOLS), 0)
+
+    def test_tool_without_policy_fails_closed(self):
+        self.write_policy("version: 1\ntools: {gitleaks: {}, semgrep: {}, trivy: {}}\n")
+        self.clean_reports()
+        self.write_report("checkov", CHECKOV_SARIF)
+        self.assertEqual(self.run_gate(tools=self.TOOLS), 2)
+        self.assertIn("no policy", self.result["tool_errors"][0])
+
+    def test_unknown_tool_is_config_error(self):
+        self.clean_reports()
+        self.assertEqual(self.run_gate(tools=["gitleaks", "nosuchtool"]), 2)
+        self.assertIn("unknown tool", self.stderr)
+
+    def test_invalid_sarif_is_error(self):
+        self.write_policy(SARIF_POLICY)
+        self.clean_reports()
+        self.write_report("checkov", {"not": "sarif"})
+        self.assertEqual(self.run_gate(tools=self.TOOLS), 2)
+
+    def test_only_selected_tools_are_evaluated(self):
+        self.write_report("gitleaks", [])
+        self.assertEqual(self.run_gate(tools=["gitleaks"]), 0)
+        self.assertEqual(list(self.result["counts"]), ["gitleaks"])
+
+
+class TestPerRepoConfiguration(GateTestCase):
+    def test_repo_policy_override(self):
+        override = self.dir / "dev-04.yaml"
+        override.write_text("version: 1\nenforcement: {pr: audit}\ntools:\n  trivy: {warn_on: [HIGH, MEDIUM]}\n")
+        self.clean_reports()
+        self.write_report("trivy", TRIVY_CRITICAL)
+        self.assertEqual(self.run_gate(extra=["--repo-policy", str(override)], repo="dev-04"), 0)
+        self.assertEqual(self.result["decision"], "PASSED_AUDIT")
+        self.assertIn("policies/repos/dev-04.yaml", (self.reports / "security-summary.md").read_text())
+        # fail_on is inherited from the base policy, warn_on overridden
+        self.assertEqual(self.result["counts"]["trivy"], {"blocking": 1, "warning": 1, "info": 0, "suppressed": 0})
+
+    def test_missing_repo_policy_is_ignored(self):
+        self.clean_reports()
+        self.assertEqual(self.run_gate(extra=["--repo-policy", str(self.dir / "nope.yaml")]), 0)
+
+    def test_repo_policy_cannot_change_exception_rules(self):
+        override = self.dir / "x.yaml"
+        override.write_text("version: 1\nexceptions: {max_validity_days: 3650}\n")
+        self.clean_reports()
+        self.assertEqual(self.run_gate(extra=["--repo-policy", str(override)]), 2)
+
+    def test_repo_exceptions_are_scoped_to_the_repo(self):
+        repo_exc = self.dir / "dev-01.yaml"
+        repo_exc.write_text(
+            "exceptions:\n"
+            "  - {tool: trivy, id: CVE-2020-14343, repos: [some-other-repo], reason: r, approved_by: a, expires: 2027-01-01}\n"
+        )
+        self.clean_reports()
+        self.write_report("trivy", TRIVY_CRITICAL)
+        # `repos:` is overridden by the file scope -> applies to dev-01
+        self.assertEqual(self.run_gate(extra=["--repo-exceptions", str(repo_exc)], repo="dev-01"), 0)
+        self.assertIn("exceptions/dev-01.yaml", json.dumps(self.result["findings"]))
+
+    def test_exception_for_unknown_tool_is_error(self):
+        self.write_exceptions("exceptions:\n  - {tool: nosuch, id: X, reason: r, approved_by: a, expires: 2027-01-01}\n")
+        self.assertEqual(self.run_gate(extra=["--validate-only"]), 2)
+
+
+class TestToolDiscovery(unittest.TestCase):
+    def make_tool(self, root, name, env):
+        d = root / name
+        d.mkdir()
+        (d / "run.sh").write_text("#!/bin/sh\n")
+        (d / "tool.env").write_text(env)
+
+    def test_repo_tools_are_valid(self):
+        tools = gate.discover_tools(ROOT / "tools")
+        self.assertEqual(tools["gitleaks"], "gitleaks")
+        self.assertEqual(tools["checkov"], "sarif")
+        self.assertNotIn("_template", tools)
+
+    def test_latest_tag_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.make_tool(Path(tmp), "foo", "TOOL_IMAGE=foo/bar:latest\nTOOL_FORMAT=sarif\n")
+            with self.assertRaises(gate.GateConfigError):
+                gate.discover_tools(Path(tmp))
+
+    def test_untagged_image_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.make_tool(Path(tmp), "foo", "TOOL_IMAGE=registry:5000/foo/bar\nTOOL_FORMAT=sarif\n")
+            with self.assertRaises(gate.GateConfigError):
+                gate.discover_tools(Path(tmp))
+
+    def test_unknown_format_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.make_tool(Path(tmp), "foo", "TOOL_IMAGE=foo/bar:1.0\nTOOL_FORMAT=xml\n")
+            with self.assertRaises(gate.GateConfigError):
+                gate.discover_tools(Path(tmp))
 
 
 if __name__ == "__main__":

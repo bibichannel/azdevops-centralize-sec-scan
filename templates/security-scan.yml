@@ -1,47 +1,43 @@
 # -----------------------------------------------------------------------------
-# Main security scan template (jobs). Used via `extends` by the pipelines in
-# /pipelines. Contract: the calling pipeline MUST declare the application
-# repository as a repository resource with alias `app`.
+# Main security scan template (jobs). Used via `extends` by the GENERATED
+# pipelines in apps/<app>/ (see scripts/generate_pipelines.py).
+#
+# Contract: the calling pipeline MUST declare the application repository as a
+# repository resource with alias `app`.
+#
+# Why one job with steps (and not one job / stage per tool): see
+# docs/design-decisions.md. The template is a `jobs` template, so a caller can
+# still wrap it in a stage of a bigger pipeline.
 # -----------------------------------------------------------------------------
 parameters:
   - name: mode
     type: string
     values: [pr, ci, full]
-  - name: defaultBranch
-    displayName: Default (protected) branch of the application repo
-    type: string
-    default: main
+  - name: app
+    displayName: Application ({name, defaultBranch}) from apps/registry.yaml
+    type: object
+  - name: tools
+    displayName: Scanner plugins to run, in order (folders in tools/)
+    type: object
+    default: [gitleaks, semgrep, trivy]
+  - name: settings
+    displayName: Flat KEY -> string map exported to every step (apps/registry.yaml settings)
+    type: object
+    default: {}
   - name: pool
     type: object
     default:
       vmImage: ubuntu-latest
-  - name: semgrepRulesets
-    displayName: Semgrep registry rulesets (in addition to configs/semgrep/rules)
-    type: object
-    default: [p/python]
-  - name: semgrepDiffAware
-    displayName: PR / feature-branch SAST reports only newly introduced findings
-    type: boolean
-    default: true
-  - name: allowInlineSuppressions
-    displayName: Honour `gitleaks:allow` / `nosemgrep` comments in application code
-    type: boolean
-    default: false
-  - name: trivyRequireManifest
-    displayName: Fail when no Python dependency manifest is found
-    type: boolean
-    default: true
   - name: timeoutInMinutes
     type: number
     default: 30
 
 jobs:
   - job: security_scan
-    displayName: Security scan (${{ parameters.mode }})
+    displayName: Security scan ${{ parameters.app.name }} (${{ parameters.mode }})
     pool: ${{ parameters.pool }}
     timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
     variables:
-      - template: tool-versions.yml
       - name: SEC_DIR
         value: $(Build.SourcesDirectory)/sec
       - name: APP_DIR
@@ -50,8 +46,16 @@ jobs:
         value: $(Build.ArtifactStagingDirectory)/security-reports
       - name: SCAN_MODE
         value: ${{ parameters.mode }}
-      - name: ALLOW_INLINE_SUPPRESSIONS
-        value: ${{ lower(parameters.allowInlineSuppressions) }}
+      - name: APP_NAME
+        value: ${{ parameters.app.name }}
+      - name: DEFAULT_BRANCH
+        value: ${{ parameters.app.defaultBranch }}
+      - name: SCAN_TOOLS
+        value: ${{ join(' ', parameters.tools) }}
+      # App/tool settings (e.g. SEMGREP_RULESETS, DIFF_AWARE) become env vars of every step.
+      - ${{ each setting in parameters.settings }}:
+          - name: ${{ setting.key }}
+            value: ${{ setting.value }}
     steps:
       - checkout: self
         path: s/sec
@@ -67,8 +71,6 @@ jobs:
       - bash: '"$(SEC_DIR)/scripts/prepare-target.sh"'
         displayName: Resolve scan target
         env:
-          DEFAULT_BRANCH: ${{ parameters.defaultBranch }}
-          SEMGREP_DIFF_AWARE: ${{ lower(parameters.semgrepDiffAware) }}
           BUILD_REASON: $(Build.Reason)
           PR_ID: $(System.PullRequest.PullRequestId)
           PR_SOURCE_BRANCH: $(System.PullRequest.SourceBranch)
@@ -76,16 +78,12 @@ jobs:
           PR_SOURCE_REPO_URI: $(System.PullRequest.SourceRepositoryURI)
           APP_REF: $(resources.repositories.app.ref)
           APP_VERSION: $(resources.repositories.app.version)
-          APP_NAME: $(resources.repositories.app.name)
 
-      - template: gitleaks.yml
+      # One step per scanner plugin. Each runs even if a previous one failed so
+      # developers see every problem in one run; the gate decides pass/fail.
+      - ${{ each tool in parameters.tools }}:
+          - template: steps/run-tool.yml
+            parameters:
+              tool: ${{ tool }}
 
-      - template: semgrep.yml
-        parameters:
-          rulesets: ${{ parameters.semgrepRulesets }}
-
-      - template: trivy.yml
-        parameters:
-          requireManifest: ${{ parameters.trivyRequireManifest }}
-
-      - template: security-gate.yml
+      - template: steps/security-gate.yml

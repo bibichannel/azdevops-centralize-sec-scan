@@ -1,0 +1,6 @@
+# dev-04 is being onboarded: report-only for PR and CI until the backlog is
+# cleaned up. Remove this file (or switch to enforce) when the team is ready.
+version: 1
+enforcement:
+  pr: audit
+  ci: audit

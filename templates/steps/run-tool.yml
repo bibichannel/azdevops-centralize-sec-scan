@@ -1,0 +1,9 @@
+# Runs one scanner plugin (tools/<tool>/) through the generic runner.
+parameters:
+  - name: tool
+    type: string
+
+steps:
+  - bash: '"$(SEC_DIR)/scripts/run-tool.sh" "${{ parameters.tool }}"'
+    displayName: 'Scan: ${{ parameters.tool }}'
+    condition: and(succeededOrFailed(), eq(variables['SCAN_PREPARED'], 'true'))

@@ -1,41 +1,50 @@
 #!/usr/bin/env python3
 """Central security gate for the sec-01 security pipeline.
 
-Reads the raw JSON reports produced by Gitleaks, Semgrep and Trivy, normalises
-every finding to one severity scale, applies time-boxed exceptions from
-``policies/exceptions.yaml`` and decides pass/fail according to
-``policies/security-gates.yaml``.
+Reads the reports written by the scanner plugins (tools/<name>/), normalises
+every finding to one severity scale, applies time-boxed exceptions and decides
+pass/fail according to the policy.
+
+  policies/security-gates.yaml        global thresholds (required)
+  policies/repos/<app>.yaml           optional per-app override
+  policies/exceptions.yaml            global exceptions (can filter with `repos:`)
+  policies/exceptions/<app>.yaml      optional per-app exceptions (scoped to that app)
+
+Report formats (TOOL_FORMAT in tools/<name>/tool.env):
+  gitleaks | semgrep | trivy   dedicated parsers (richer details)
+  sarif                        any SARIF 2.1.0 tool - new plugins need no code here
 
 Design rules:
-  * Fail closed: a missing/unparsable report or a scanner that exited with an
-    error fails the gate, even in audit mode. "We could not scan" must never
-    look like "we found nothing".
-  * Thresholds and exceptions live only in sec-01 (owned by the security team),
-    never in the application repository.
+  * Fail closed: a missing/unparsable report, a scanner that exited with an
+    error, or a tool without a policy entry fails the gate (even in audit mode).
+  * Thresholds and exceptions live only in sec-01, never in application repos.
 
 Exit codes:
   0  gate passed (or audit mode with findings)
   1  gate failed: blocking findings
-  2  gate error: invalid policy/exceptions, missing report or scanner error
+  2  gate error: invalid configuration, missing report or scanner error
 """
 from __future__ import annotations
 
 import argparse
+import copy
 import dataclasses
 import datetime as dt
 import fnmatch
 import json
 import os
+import re
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 import yaml
 
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO", "UNKNOWN")
-KNOWN_TOOLS = ("gitleaks", "semgrep", "trivy")
 ENFORCEMENT_VALUES = ("enforce", "audit")
 MODES = ("pr", "ci", "full")
+FORMATS = ("gitleaks", "semgrep", "trivy", "sarif")
+TOOL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 # Semgrep Community rules use ERROR/WARNING/INFO; newer rules may already use
 # CRITICAL/HIGH/MEDIUM/LOW. Everything is mapped onto one scale.
@@ -50,12 +59,13 @@ SEMGREP_SEVERITY_MAP = {
     "INVENTORY": "INFO",
     "EXPERIMENT": "INFO",
 }
+SARIF_LEVEL_MAP = {"error": "HIGH", "warning": "MEDIUM", "note": "LOW", "none": "INFO"}
 
 EXIT_PASS, EXIT_BLOCKED, EXIT_ERROR = 0, 1, 2
 
 
 class GateConfigError(Exception):
-    """Policy or exceptions file is invalid."""
+    """Policy, exceptions or tool configuration is invalid."""
 
 
 class ReportError(Exception):
@@ -98,7 +108,7 @@ class ToolPolicy:
     enabled: bool
     fail_on: frozenset[str]
     warn_on: frozenset[str]
-    unfixed_is_warning: bool = False  # trivy only
+    unfixed_is_warning: bool = False  # only meaningful for findings with fix info (trivy)
 
 
 @dataclasses.dataclass
@@ -108,11 +118,13 @@ class Policy:
     max_exception_days: int
     require_fingerprint_for: frozenset[str]
     max_annotations: int
+    override_file: str | None = None
 
 
 @dataclasses.dataclass
 class ExceptionRule:
     index: int
+    source: str
     tool: str
     reason: str
     approved_by: str
@@ -127,7 +139,7 @@ class ExceptionRule:
     @property
     def ref(self) -> str:
         label = self.ticket or self.rule_id or self.fingerprint or "exception"
-        return f"#{self.index} {label} (expires {self.expires.isoformat()})"
+        return f"{self.source}#{self.index} {label} (expires {self.expires.isoformat()})"
 
     def matches(self, f: Finding, repo_name: str) -> bool:
         if f.tool != self.tool:
@@ -147,6 +159,49 @@ class ExceptionRule:
 
 def _repo_basename(name: str) -> str:
     return name.strip().rstrip("/").split("/")[-1].lower()
+
+
+# --------------------------------------------------------------------------- #
+# Tool plugins
+# --------------------------------------------------------------------------- #
+def read_tool_env(path: Path) -> dict[str, str]:
+    """Parse a tools/<name>/tool.env file (KEY=VALUE lines, optional quotes)."""
+    out: dict[str, str] = {}
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        out[key.strip()] = value
+    return out
+
+
+def discover_tools(tools_dir: Path) -> dict[str, str]:
+    """Return {tool_name: report_format} for every plugin in tools/."""
+    if not tools_dir.is_dir():
+        raise GateConfigError(f"tools directory not found: {tools_dir}")
+    tools = {}
+    for d in sorted(tools_dir.iterdir()):
+        if not d.is_dir() or d.name.startswith(("_", ".")):
+            continue
+        env_file = d / "tool.env"
+        if not env_file.exists() or not (d / "run.sh").exists():
+            raise GateConfigError(f"tools/{d.name}: run.sh and tool.env are required")
+        if not TOOL_NAME_RE.match(d.name):
+            raise GateConfigError(f"tools/{d.name}: tool names must match {TOOL_NAME_RE.pattern}")
+        env = read_tool_env(env_file)
+        fmt = env.get("TOOL_FORMAT", "")
+        if fmt not in FORMATS:
+            raise GateConfigError(f"tools/{d.name}/tool.env: TOOL_FORMAT must be one of {FORMATS}, got {fmt!r}")
+        if not env.get("TOOL_IMAGE"):
+            raise GateConfigError(f"tools/{d.name}/tool.env: TOOL_IMAGE is required")
+        if env["TOOL_IMAGE"].endswith(":latest") or ":" not in env["TOOL_IMAGE"].rsplit("/", 1)[-1]:
+            raise GateConfigError(f"tools/{d.name}/tool.env: TOOL_IMAGE must be pinned to a version or digest, not latest")
+        tools[d.name] = fmt
+    return tools
 
 
 # --------------------------------------------------------------------------- #
@@ -176,12 +231,40 @@ def _severity_set(value: Any, where: str) -> frozenset[str]:
     return frozenset(out)
 
 
-def load_policy(path: Path) -> Policy:
+def _merge_override(base: dict, override: dict, where: str) -> dict:
+    """Apply a per-app override. Only enforcement, tools.* and max_annotations
+    can be overridden; exception rules stay global."""
+    allowed = {"version", "enforcement", "tools", "max_annotations"}
+    extra = set(override) - allowed
+    if extra:
+        raise GateConfigError(f"{where}: only {sorted(allowed - {'version'})} can be overridden, not {sorted(extra)}")
+    if override.get("version") != 1:
+        raise GateConfigError(f"{where}: unsupported policy version {override.get('version')!r} (expected 1)")
+    merged = copy.deepcopy(base)
+    if "enforcement" in override:
+        merged.setdefault("enforcement", {}).update(override["enforcement"] or {})
+    for tool, cfg in (override.get("tools") or {}).items():
+        merged.setdefault("tools", {}).setdefault(tool, {})
+        merged["tools"][tool] = {**(merged["tools"][tool] or {}), **(cfg or {})}
+    if "max_annotations" in override:
+        merged["max_annotations"] = override["max_annotations"]
+    return merged
+
+
+def load_policy(path: Path, override_path: Path | None = None, known_tools: Iterable[str] | None = None) -> Policy:
     raw = _load_yaml(path) or {}
     if not isinstance(raw, dict):
         raise GateConfigError(f"{path}: top level must be a mapping")
     if raw.get("version") != 1:
         raise GateConfigError(f"{path}: unsupported policy version {raw.get('version')!r} (expected 1)")
+
+    override_file = None
+    if override_path and override_path.exists():
+        override = _load_yaml(override_path) or {}
+        if not isinstance(override, dict):
+            raise GateConfigError(f"{override_path}: top level must be a mapping")
+        raw = _merge_override(raw, override, str(override_path))
+        override_file = override_path.name
 
     enforcement_raw = raw.get("enforcement") or {}
     enforcement = {}
@@ -192,12 +275,13 @@ def load_policy(path: Path) -> Policy:
         enforcement[mode] = value
 
     tools_raw = raw.get("tools") or {}
-    unknown = set(tools_raw) - set(KNOWN_TOOLS)
-    if unknown:
-        raise GateConfigError(f"tools: unknown tool(s) {sorted(unknown)}")
+    if known_tools is not None:
+        unknown = set(tools_raw) - set(known_tools)
+        if unknown:
+            raise GateConfigError(f"tools: policy for unknown tool(s) {sorted(unknown)} (no folder in tools/)")
     tools = {}
-    for tool in KNOWN_TOOLS:
-        cfg = tools_raw.get(tool) or {}
+    for tool, cfg in tools_raw.items():
+        cfg = cfg or {}
         fail_on = _severity_set(cfg.get("fail_on", ["CRITICAL"]), f"tools.{tool}.fail_on")
         warn_on = _severity_set(cfg.get("warn_on", []), f"tools.{tool}.warn_on")
         overlap = fail_on & warn_on
@@ -222,6 +306,7 @@ def load_policy(path: Path) -> Policy:
         max_exception_days=max_days,
         require_fingerprint_for=require_fp,
         max_annotations=int(raw.get("max_annotations", 50)),
+        override_file=override_file,
     )
 
 
@@ -234,14 +319,25 @@ def _parse_date(value: Any, where: str) -> dt.date:
         raise GateConfigError(f"{where}: expires must be YYYY-MM-DD, got {value!r}") from exc
 
 
-def load_exceptions(path: Path, policy: Policy, today: dt.date) -> tuple[list[ExceptionRule], list[ExceptionRule]]:
-    """Return (active, expired). Invalid entries raise GateConfigError."""
+def load_exceptions(
+    path: Path,
+    policy: Policy,
+    today: dt.date,
+    known_tools: Iterable[str] | None = None,
+    scope_repo: str | None = None,
+) -> tuple[list[ExceptionRule], list[ExceptionRule]]:
+    """Return (active, expired). Invalid entries raise GateConfigError.
+
+    scope_repo: for per-app files (policies/exceptions/<app>.yaml) every entry is
+    restricted to that app, whatever its `repos:` field says.
+    """
     if not path.exists():
         return [], []
     raw = _load_yaml(path) or {}
     entries = raw.get("exceptions") or []
     if not isinstance(entries, list):
         raise GateConfigError(f"{path}: 'exceptions' must be a list")
+    known = set(known_tools) if known_tools is not None else None
 
     active, expired, errors = [], [], []
     latest_allowed = today + dt.timedelta(days=policy.max_exception_days)
@@ -251,8 +347,8 @@ def load_exceptions(path: Path, policy: Policy, today: dt.date) -> tuple[list[Ex
             errors.append(f"{where}: must be a mapping")
             continue
         tool = str(entry.get("tool", "")).lower()
-        if tool not in KNOWN_TOOLS:
-            errors.append(f"{where}: tool must be one of {KNOWN_TOOLS}")
+        if not tool or (known is not None and tool not in known):
+            errors.append(f"{where}: unknown tool {tool!r}")
             continue
         missing = [k for k in ("reason", "approved_by", "expires") if not entry.get(k)]
         if missing:
@@ -264,7 +360,7 @@ def load_exceptions(path: Path, policy: Policy, today: dt.date) -> tuple[list[Ex
             errors.append(f"{where}: needs 'id' or 'fingerprint'")
             continue
         if tool in policy.require_fingerprint_for and not fingerprint:
-            errors.append(f"{where}: {tool} exceptions must use 'fingerprint' (a rule-wide exception would hide every secret of that type)")
+            errors.append(f"{where}: {tool} exceptions must use 'fingerprint' (a rule-wide exception would hide every finding of that rule)")
             continue
         try:
             expires = _parse_date(entry["expires"], where)
@@ -280,8 +376,11 @@ def load_exceptions(path: Path, policy: Policy, today: dt.date) -> tuple[list[Ex
         repos = entry.get("repos") or []
         if isinstance(repos, str):
             repos = [repos]
+        if scope_repo:
+            repos = [scope_repo]
         rule = ExceptionRule(
             index=i,
+            source=path.name if not scope_repo else f"exceptions/{path.name}",
             tool=tool,
             reason=str(entry["reason"]),
             approved_by=str(entry["approved_by"]),
@@ -296,12 +395,12 @@ def load_exceptions(path: Path, policy: Policy, today: dt.date) -> tuple[list[Ex
         (expired if expires < today else active).append(rule)
 
     if errors:
-        raise GateConfigError("invalid exceptions:\n  - " + "\n  - ".join(errors))
+        raise GateConfigError(f"invalid exceptions in {path}:\n  - " + "\n  - ".join(errors))
     return active, expired
 
 
 # --------------------------------------------------------------------------- #
-# Report parsers
+# Report parsers - each returns (findings, notes)
 # --------------------------------------------------------------------------- #
 def _read_json(path: Path) -> Any:
     if not path.exists():
@@ -317,17 +416,19 @@ def _read_json(path: Path) -> Any:
 
 def _clean_path(p: str | None) -> str:
     p = (p or "").replace("\\", "/")
+    if p.startswith("file://"):
+        p = p[len("file://"):]
     for prefix in ("./", "/src/"):
         if p.startswith(prefix):
             p = p[len(prefix):]
     return p
 
 
-def parse_gitleaks(data: Any) -> tuple[list[Finding], list[str]]:
+def parse_gitleaks(tool: str, data: Any) -> tuple[list[Finding], list[str]]:
     if data is None:
         return [], []
     if not isinstance(data, list):
-        raise ReportError("gitleaks.json: expected a JSON array")
+        raise ReportError(f"{tool}.json: expected a JSON array")
     findings = []
     for item in data:
         rule = str(item.get("RuleID") or "unknown-secret")
@@ -340,9 +441,9 @@ def parse_gitleaks(data: Any) -> tuple[list[Finding], list[str]]:
         fps.append(f"{path}:{rule}:{line}")
         findings.append(
             Finding(
-                tool="gitleaks",
+                tool=tool,
                 rule_id=rule,
-                severity="CRITICAL",  # every verified-looking secret is critical
+                severity="CRITICAL",  # every secret is critical
                 native_severity="SECRET",
                 title=str(item.get("Description") or rule),
                 path=path,
@@ -354,11 +455,11 @@ def parse_gitleaks(data: Any) -> tuple[list[Finding], list[str]]:
     return findings, []
 
 
-def parse_semgrep(data: Any) -> tuple[list[Finding], list[str]]:
+def parse_semgrep(tool: str, data: Any) -> tuple[list[Finding], list[str]]:
     if data is None:
-        raise ReportError("semgrep.json is empty")
+        raise ReportError(f"{tool}.json is empty")
     if not isinstance(data, dict) or "results" not in data:
-        raise ReportError("semgrep.json: expected an object with 'results'")
+        raise ReportError(f"{tool}.json: expected an object with 'results'")
     findings = []
     for r in data.get("results") or []:
         extra = r.get("extra") or {}
@@ -371,7 +472,7 @@ def parse_semgrep(data: Any) -> tuple[list[Finding], list[str]]:
         url = meta.get("source") or (meta.get("references") or [None])[0]
         findings.append(
             Finding(
-                tool="semgrep",
+                tool=tool,
                 rule_id=rule,
                 severity=SEMGREP_SEVERITY_MAP.get(native, "UNKNOWN"),
                 native_severity=native,
@@ -385,16 +486,16 @@ def parse_semgrep(data: Any) -> tuple[list[Finding], list[str]]:
     notes = []
     for err in data.get("errors") or []:
         level = str(err.get("level") or "error")
-        msg = " ".join(str(err.get("message") or err.get("type") or "semgrep error").split())
-        notes.append(f"semgrep {level}: {msg[:300]}")
+        msg = " ".join(str(err.get("message") or err.get("type") or "error").split())
+        notes.append(f"{tool} {level}: {msg[:300]}")
     return findings, notes
 
 
-def parse_trivy(data: Any) -> tuple[list[Finding], list[str]]:
+def parse_trivy(tool: str, data: Any) -> tuple[list[Finding], list[str]]:
     if data is None:
-        raise ReportError("trivy.json is empty")
+        raise ReportError(f"{tool}.json is empty")
     if not isinstance(data, dict):
-        raise ReportError("trivy.json: expected a JSON object")
+        raise ReportError(f"{tool}.json: expected a JSON object")
     findings = []
     for result in data.get("Results") or []:
         target = _clean_path(result.get("Target"))
@@ -407,7 +508,7 @@ def parse_trivy(data: Any) -> tuple[list[Finding], list[str]]:
             installed = v.get("InstalledVersion")
             findings.append(
                 Finding(
-                    tool="trivy",
+                    tool=tool,
                     rule_id=vid,
                     severity=sev,
                     native_severity=sev,
@@ -423,7 +524,99 @@ def parse_trivy(data: Any) -> tuple[list[Finding], list[str]]:
     return findings, []
 
 
-PARSERS = {"gitleaks": parse_gitleaks, "semgrep": parse_semgrep, "trivy": parse_trivy}
+def _security_severity(props: Any) -> float | None:
+    if not isinstance(props, dict):
+        return None
+    value = props.get("security-severity")
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _score_to_severity(score: float) -> str:
+    if score >= 9.0:
+        return "CRITICAL"
+    if score >= 7.0:
+        return "HIGH"
+    if score >= 4.0:
+        return "MEDIUM"
+    if score > 0.0:
+        return "LOW"
+    return "INFO"
+
+
+def parse_sarif(tool: str, data: Any) -> tuple[list[Finding], list[str]]:
+    """Generic SARIF 2.1.0 parser.
+
+    Severity: `security-severity` (CVSS-like score, GitHub convention) on the
+    result or its rule; otherwise the SARIF level (result level, then the rule's
+    defaultConfiguration.level, then "warning" as SARIF specifies).
+    Tool-side suppressions (inline ignore comments) are NOT honoured.
+    """
+    if data is None:
+        raise ReportError(f"{tool}.json is empty")
+    if not isinstance(data, dict) or not isinstance(data.get("runs"), list):
+        raise ReportError(f"{tool}.json: expected a SARIF document with a 'runs' array")
+    findings, notes = [], []
+    for run in data["runs"]:
+        driver = ((run.get("tool") or {}).get("driver")) or {}
+        rules = driver.get("rules") or []
+        rules_by_id = {r.get("id"): r for r in rules if isinstance(r, dict)}
+        for res in run.get("results") or []:
+            rule_id = res.get("ruleId") or (res.get("rule") or {}).get("id")
+            rule = None
+            idx = res.get("ruleIndex")
+            if isinstance(idx, int) and 0 <= idx < len(rules):
+                rule = rules[idx]
+                rule_id = rule_id or rule.get("id")
+            rule = rule or rules_by_id.get(rule_id) or {}
+            rule_id = str(rule_id or "unknown-rule")
+
+            score = _security_severity(res.get("properties"))
+            if score is None:
+                score = _security_severity(rule.get("properties"))
+            level = str(
+                res.get("level") or (rule.get("defaultConfiguration") or {}).get("level") or "warning"
+            ).lower()
+            if score is not None:
+                severity, native = _score_to_severity(score), f"score {score:g}"
+            else:
+                severity, native = SARIF_LEVEL_MAP.get(level, "UNKNOWN"), level
+
+            path, line = "", None
+            locs = res.get("locations") or []
+            if locs:
+                phys = (locs[0] or {}).get("physicalLocation") or {}
+                path = _clean_path((phys.get("artifactLocation") or {}).get("uri"))
+                start = (phys.get("region") or {}).get("startLine")
+                line = start if isinstance(start, int) else None
+
+            message = (res.get("message") or {}).get("text") or (rule.get("shortDescription") or {}).get("text") or rule_id
+            message = " ".join(str(message).split())
+            url = rule.get("helpUri")
+            findings.append(
+                Finding(
+                    tool=tool,
+                    rule_id=rule_id,
+                    severity=severity,
+                    native_severity=native,
+                    title=message[:300],
+                    path=path,
+                    line=line,
+                    fingerprints=(f"{rule_id}:{path}:{line}",),
+                    url=url if isinstance(url, str) else None,
+                )
+            )
+            if res.get("suppressions"):
+                notes.append(f"{tool}: tool-side suppression ignored for {rule_id} at {path}:{line}")
+        for inv in run.get("invocations") or []:
+            if inv.get("executionSuccessful") is False:
+                notes.append(f"{tool}: invocation reported executionSuccessful=false")
+    return findings, notes
+
+
+PARSERS = {"gitleaks": parse_gitleaks, "semgrep": parse_semgrep, "trivy": parse_trivy, "sarif": parse_sarif}
 
 
 # --------------------------------------------------------------------------- #
@@ -445,7 +638,7 @@ class GateResult:
 
 def classify(f: Finding, tp: ToolPolicy) -> str:
     if f.severity in tp.fail_on:
-        if f.tool == "trivy" and tp.unfixed_is_warning and not f.fixed_version:
+        if tp.unfixed_is_warning and f.package and not f.fixed_version:
             return "warning"
         return "blocking"
     if f.severity in tp.warn_on:
@@ -456,21 +649,26 @@ def classify(f: Finding, tp: ToolPolicy) -> str:
 def evaluate(
     reports_dir: Path,
     policy: Policy,
+    tools: dict[str, str],
     active_exceptions: list[ExceptionRule],
     expired_exceptions: list[ExceptionRule],
     mode: str,
     repo_name: str,
     context: dict[str, Any],
 ) -> GateResult:
+    """tools: {name: format} of the tools that were supposed to run, in order."""
     findings: list[Finding] = []
     tool_errors: list[str] = []
     notes: list[str] = []
     tools_run: list[str] = []
 
-    for tool in KNOWN_TOOLS:
-        tp = policy.tools[tool]
+    for tool, fmt in tools.items():
+        tp = policy.tools.get(tool)
+        if tp is None:
+            tool_errors.append(f"{tool}: no policy in security-gates.yaml - add tools.{tool} with fail_on/warn_on")
+            continue
         if not tp.enabled:
-            notes.append(f"{tool} is disabled in security-gates.yaml")
+            notes.append(f"{tool} ran but is disabled in the policy - its findings are ignored")
             continue
         tools_run.append(tool)
 
@@ -480,10 +678,10 @@ def evaluate(
             continue
         status = status_file.read_text(encoding="utf-8").strip()
         if status != "0":
-            tool_errors.append(f"{tool}: scanner exited with code {status or '?'} - see the '{tool}' step log")
+            tool_errors.append(f"{tool}: scanner exited with code {status or '?'} - see the 'Scan: {tool}' step log")
             continue
         try:
-            tool_findings, tool_notes = PARSERS[tool](_read_json(reports_dir / f"{tool}.json"))
+            tool_findings, tool_notes = PARSERS[fmt](tool, _read_json(reports_dir / f"{tool}.json"))
         except ReportError as exc:
             tool_errors.append(f"{tool}: {exc}")
             continue
@@ -544,10 +742,10 @@ def _md(text: Any) -> str:
 
 
 def _details(f: Finding) -> str:
-    if f.tool == "trivy":
+    if f.package:
         fix = f.fixed_version or "no fix yet"
         return f"{f.package} {f.installed_version} -> {fix}: {f.title}"
-    if f.tool == "gitleaks" and f.commit:
+    if f.commit:
         return f"{f.title} (commit {f.commit[:10]})"
     return f.title
 
@@ -570,10 +768,14 @@ def render_markdown(result: GateResult, max_rows: int) -> str:
         f"| Mode | {result.mode} ({result.enforcement}) |",
         f"| Scanned | {_md(ctx.get('description', '-'))} |",
         f"| Commit | {_md(ctx.get('target_sha', '-'))} |",
-        f"| Secret scan scope | {_md(ctx.get('gitleaks_scope', '-'))} |",
-        f"| SAST scope | {_md(ctx.get('semgrep_scope', '-'))} |",
-        "",
+        f"| Tools | {_md(', '.join(ctx.get('tools') or result.tools_run))} |",
+        f"| History scope | {_md(ctx.get('history_scope', '-'))} |",
+        f"| Diff-aware scope | {_md(ctx.get('baseline_scope', '-'))} |",
     ]
+    if ctx.get("policy_override"):
+        lines.append(f"| Policy override | policies/repos/{_md(ctx['policy_override'])} |")
+    lines.append("")
+
     if result.tool_errors:
         lines += ["### Scanner errors (gate fails closed)", ""]
         lines += [f"- {_md(e)}" for e in result.tool_errors]
@@ -609,7 +811,7 @@ def render_markdown(result: GateResult, max_rows: int) -> str:
         lines += [
             "### Repository-level suppression files were ignored",
             "",
-            "Suppressions must be requested as exceptions in sec-01 (`policies/exceptions.yaml`).",
+            "Suppressions must be requested as exceptions in sec-01 (`policies/exceptions*.yaml`).",
             "",
         ]
         lines += [f"- `{_md(p)}`" for p in neutralized]
@@ -628,7 +830,7 @@ def render_markdown(result: GateResult, max_rows: int) -> str:
     lines += [
         "---",
         "Fix the blocking findings and push again. If a finding is a false positive or an accepted risk, "
-        "request a time-boxed exception from the security team (sec-01 `policies/exceptions.yaml`).",
+        "request a time-boxed exception from the security team (sec-01 `policies/exceptions*.yaml`).",
     ]
     return "\n".join(lines) + "\n"
 
@@ -663,7 +865,7 @@ def emit_azure_annotations(result: GateResult, max_annotations: int, out=None) -
 def render_console(result: GateResult) -> str:
     out = [f"Security gate: {DECISION_LABEL[result.decision]}  [mode={result.mode}, {result.enforcement}]"]
     for tool, c in counts_by_tool(result).items():
-        out.append(f"  {tool:<9} blocking={c['blocking']:<4} warning={c['warning']:<4} info={c['info']:<4} suppressed={c['suppressed']}")
+        out.append(f"  {tool:<10} blocking={c['blocking']:<4} warning={c['warning']:<4} info={c['info']:<4} suppressed={c['suppressed']}")
     for e in result.tool_errors:
         out.append(f"  ERROR: {e}")
     for f in _sorted(result.findings):
@@ -675,37 +877,75 @@ def render_console(result: GateResult) -> str:
 # --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
+def _split_tools(values: list[str] | None) -> list[str]:
+    out: list[str] = []
+    for v in values or []:
+        out += [t for t in re.split(r"[,\s]+", v) if t]
+    return out
+
+
+def load_configuration(args: argparse.Namespace, today: dt.date):
+    known = discover_tools(args.tools_dir)
+    policy = load_policy(args.policy, args.repo_policy, known_tools=known)
+    active: list[ExceptionRule] = []
+    expired: list[ExceptionRule] = []
+    for path in args.exceptions or []:
+        a, e = load_exceptions(path, policy, today, known_tools=known)
+        active += a
+        expired += e
+    for path in args.repo_exceptions or []:
+        a, e = load_exceptions(path, policy, today, known_tools=known, scope_repo=args.repo_name or None)
+        active += a
+        expired += e
+    return known, policy, active, expired
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--policy", required=True, type=Path)
-    ap.add_argument("--exceptions", required=True, type=Path)
+    ap.add_argument("--policy", required=True, type=Path, help="policies/security-gates.yaml")
+    ap.add_argument("--repo-policy", type=Path, help="optional per-app override (ignored if missing)")
+    ap.add_argument("--exceptions", type=Path, action="append", help="exceptions file (repeatable, missing files are ignored)")
+    ap.add_argument("--repo-exceptions", type=Path, action="append", help="per-app exceptions file, entries scoped to --repo-name")
+    ap.add_argument("--tools-dir", required=True, type=Path, help="tools/ directory with the scanner plugins")
+    ap.add_argument("--tools", nargs="+", help="tools that ran, in order (space/comma separated)")
     ap.add_argument("--reports-dir", type=Path)
     ap.add_argument("--mode", choices=MODES)
     ap.add_argument("--repo-name", default="")
     ap.add_argument("--today", help="override today's date (YYYY-MM-DD), for tests")
-    ap.add_argument("--validate-only", action="store_true", help="only validate policy and exceptions files")
+    ap.add_argument("--validate-only", action="store_true", help="only validate tools, policy and exceptions")
     args = ap.parse_args(argv)
 
     today = dt.date.fromisoformat(args.today) if args.today else dt.date.today()
     in_azure = os.environ.get("TF_BUILD", "").lower() == "true"
 
-    try:
-        policy = load_policy(args.policy)
-        active, expired = load_exceptions(args.exceptions, policy, today)
-    except GateConfigError as exc:
+    def config_error(exc: Exception) -> int:
         print(f"Security gate configuration error: {exc}", file=sys.stderr)
         if in_azure:
             print(f"##vso[task.logissue type=error]{_vso_escape_msg('[security-gate] ' + str(exc))}")
         return EXIT_ERROR
 
+    try:
+        known, policy, active, expired = load_configuration(args, today)
+        run_tools = _split_tools(args.tools)
+        unknown = [t for t in run_tools if t not in known]
+        if unknown:
+            raise GateConfigError(f"unknown tool(s) {unknown}; available: {sorted(known)}")
+    except GateConfigError as exc:
+        return config_error(exc)
+
     if args.validate_only:
-        print(f"Policy OK. Exceptions: {len(active)} active, {len(expired)} expired.")
+        missing = sorted(set(known) - set(policy.tools))
+        print(f"Tools: {', '.join(f'{k} ({v})' for k, v in known.items())}")
+        print(f"Policy OK{' (override ' + policy.override_file + ')' if policy.override_file else ''}. "
+              f"Exceptions: {len(active)} active, {len(expired)} expired.")
+        if missing:
+            print(f"  note: no policy yet for {missing} - these tools cannot be enabled for any app")
         for e in expired:
             print(f"  expired: {e.ref} - {e.reason}")
         return EXIT_PASS
 
-    if not args.reports_dir or not args.mode:
-        ap.error("--reports-dir and --mode are required unless --validate-only is used")
+    if not args.reports_dir or not args.mode or not run_tools:
+        ap.error("--reports-dir, --mode and --tools are required unless --validate-only is used")
 
     context: dict[str, Any] = {}
     ctx_file = args.reports_dir / "scan-context.json"
@@ -716,8 +956,11 @@ def main(argv: list[str] | None = None) -> int:
             context = {}
     repo_name = args.repo_name or context.get("repo_name", "")
     context.setdefault("repo_name", repo_name)
+    if policy.override_file:
+        context["policy_override"] = policy.override_file
 
-    result = evaluate(args.reports_dir, policy, active, expired, args.mode, repo_name, context)
+    tools = {t: known[t] for t in run_tools}
+    result = evaluate(args.reports_dir, policy, tools, active, expired, args.mode, repo_name, context)
 
     summary_md = args.reports_dir / "security-summary.md"
     summary_md.write_text(render_markdown(result, policy.max_annotations), encoding="utf-8")

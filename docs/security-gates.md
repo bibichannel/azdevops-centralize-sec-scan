@@ -10,6 +10,10 @@ Gate quy mọi finding về một thang duy nhất `CRITICAL > HIGH > MEDIUM > L
 | Semgrep | `ERROR` / `WARNING` / `INFO` | `HIGH` / `MEDIUM` / `LOW` (nếu rule đã dùng `CRITICAL/HIGH/MEDIUM/LOW` thì giữ nguyên) |
 | Trivy | `CRITICAL` / `HIGH` / `MEDIUM` / `LOW` / `UNKNOWN` | Giữ nguyên |
 
+Tool dạng SARIF (ví dụ Checkov) dùng `security-severity` (điểm CVSS): ≥9 là CRITICAL, ≥7 là HIGH, ≥4 là MEDIUM, >0 là LOW. Nếu không có điểm này thì dùng `level`: `error` là HIGH, `warning` là MEDIUM, `note` là LOW.
+
+**Mọi tool đang chạy đều phải có entry** trong `policies/security-gates.yaml`, nếu không gate sẽ fail closed. Ngưỡng có thể override theo từng app trong `policies/repos/<app>.yaml`.
+
 Mỗi tool trong `policies/security-gates.yaml` có:
 
 - `fail_on`: các mức chặn pipeline (và chặn merge ở PR).
@@ -34,12 +38,12 @@ Lưu ý: lỗi của scanner (thiếu report, tool crash) **luôn** làm fail ga
 
 | Mode | Secrets (Gitleaks) | SAST (Semgrep) | Dependencies (Trivy) |
 |---|---|---|---|
-| `pr` | Các commit trong `merge-base(main)..merge-commit` | Chỉ lỗi **mới** so với `main` (`--baseline-commit`) | Toàn bộ manifest hiện tại |
+| `pr` | Các commit trong `merge-base(main)..merge-commit` (`SCAN_HISTORY_RANGE`) | Chỉ lỗi **mới** so với `main` (`--baseline-commit`) | Toàn bộ manifest hiện tại |
 | `ci` trên `dev` | Các commit trên `dev` chưa có trong `main` | Chỉ lỗi mới so với `main` | Toàn bộ |
 | `ci` trên `main` | Các commit vừa merge (`<sha>~1..<sha>`) | Toàn bộ code | Toàn bộ |
 | `full` | Toàn bộ git history | Toàn bộ code | Toàn bộ |
 
-Có thể tắt chế độ diff-aware bằng tham số `semgrepDiffAware: false`. Khi đó PR sẽ bị chặn bởi mọi lỗi SAST hiện có, kể cả lỗi cũ.
+Có thể tắt chế độ diff-aware bằng setting `DIFF_AWARE: false` của app trong `apps/registry.yaml`. Khi đó PR sẽ bị chặn bởi mọi lỗi SAST hiện có, kể cả lỗi cũ.
 
 Trivy không có chế độ diff-aware: nếu `main` đang có CVE CRITICAL thì mọi PR đều bị chặn cho đến khi CVE đó được sửa hoặc có exception. Đây là hành vi cố ý.
 
@@ -47,7 +51,7 @@ Trivy không có chế độ diff-aware: nếu `main` đang có CVE CRITICAL th�
 
 1. Dev mở run bị fail → artifact `security-reports-N` → `gate-result.json`, và tìm finding cần xin exception (trường `fingerprints`, `rule_id`).
 2. Dev tạo ticket mô tả lý do (false positive, rủi ro đã được chấp nhận, kế hoạch fix).
-3. Security team tạo PR vào sec-01 với nội dung `policies/exceptions.yaml`:
+3. Security team tạo PR vào sec-01: exception riêng cho một app thì đặt ở `policies/exceptions/<app>.yaml` (tự động chỉ áp dụng cho app đó), exception chung thì đặt ở `policies/exceptions.yaml`:
 
 ```yaml
 exceptions:
@@ -83,10 +87,10 @@ Nên dùng dạng thứ hai nếu team dùng squash merge, vì squash merge làm
 
 | Cách dev có thể thử bypass | Cách sec-01 xử lý |
 |---|---|
-| Thêm `.gitleaksignore`, `.semgrepignore`, `.trivyignore` vào dev-01 | `prepare-target.sh` xoá các file này trong một commit local (không push) trước khi scan, ghi warning, và liệt kê trong summary |
-| Comment `gitleaks:allow` / `# nosemgrep` | Bị bỏ qua (`--ignore-gitleaks-allow`, `--disable-nosem`). Có thể bật lại qua tham số `allowInlineSuppressions: true` |
-| Thêm `.gitleaks.toml` / `trivy.yaml` riêng vào dev-01 | Pipeline luôn truyền `--config` trỏ vào `configs/` của sec-01 |
-| Xoá file manifest để Trivy "không thấy gì" | Fail nếu không tìm thấy manifest Python (`trivyRequireManifest: true`) |
+| Thêm `.gitleaksignore`, `.semgrepignore`, `.trivyignore` vào repo app | `prepare-target.sh` xoá các file khai báo trong `TOOL_SUPPRESSION_FILES` của mỗi tool đang bật, trong một commit local (không push) trước khi scan, ghi warning, và liệt kê trong summary |
+| Comment `gitleaks:allow` / `# nosemgrep` | Bị bỏ qua (`--ignore-gitleaks-allow`, `--disable-nosem`). Có thể bật lại qua setting `ALLOW_INLINE_SUPPRESSIONS: true` |
+| Thêm `.gitleaks.toml` / `trivy.yaml` / `.checkov.yaml` riêng vào repo app | Pipeline luôn truyền `--config` trỏ vào `tools/<tool>/` của sec-01, và các file này cũng nằm trong `TOOL_SUPPRESSION_FILES` nên bị vô hiệu hoá |
+| Xoá file manifest để Trivy "không thấy gì" | Fail nếu không tìm thấy manifest hoặc lock file (`TRIVY_REQUIRE_MANIFEST: true`) |
 | Làm scanner crash hoặc timeout | Gate fail closed (`<tool>.status` ≠ 0 hoặc thiếu report) |
 | Trỏ Build Validation của repo khác vào pipeline này | `prepare-target.sh` so sánh repo của PR với repo được checkout và fail nếu khác nhau |
 | Sửa YAML/policy trong sec-01 | Branch policy + required reviewers Security + quyền repo/pipeline (xem setup, mục 6) |

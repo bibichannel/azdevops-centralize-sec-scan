@@ -1,7 +1,8 @@
 # =============================================================================
 # sec-01 / Self-test - validates changes to THIS repository.
 # Add it as a Required Build Validation policy on sec-01/main so that a broken
-# gate, an invalid policy or an over-long exception can never be merged.
+# gate, an invalid policy, an over-long exception, a tool without policy or
+# out-of-date generated pipelines can never be merged.
 # =============================================================================
 name: sec-selftest-$(Date:yyyyMMdd)$(Rev:.r)
 
@@ -20,12 +21,12 @@ steps:
       versionSpec: '3.12'
 
   - bash: python -m pip install --disable-pip-version-check --quiet -r scripts/requirements.txt
-    displayName: Install gate dependencies
+    displayName: Install dependencies
 
-  - bash: python scripts/security_gate.py --policy policies/security-gates.yaml --exceptions policies/exceptions.yaml --validate-only
-    displayName: Validate policy and exceptions
+  - bash: python scripts/generate_pipelines.py --check
+    displayName: Registry, tools, policies and generated pipelines
 
-  - bash: shellcheck -x scripts/*.sh
+  - bash: shellcheck -x scripts/*.sh tools/*/run.sh
     displayName: ShellCheck
 
   - bash: python -m unittest discover -s tests -v

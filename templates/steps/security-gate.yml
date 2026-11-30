@@ -11,9 +11,14 @@ steps:
       python -m pip install --disable-pip-version-check --quiet -r "$(SEC_DIR)/scripts/requirements.txt"
       python "$(SEC_DIR)/scripts/security_gate.py" \
         --policy "$(SEC_DIR)/policies/security-gates.yaml" \
+        --repo-policy "$(SEC_DIR)/policies/repos/$(APP_NAME).yaml" \
         --exceptions "$(SEC_DIR)/policies/exceptions.yaml" \
+        --repo-exceptions "$(SEC_DIR)/policies/exceptions/$(APP_NAME).yaml" \
+        --tools-dir "$(SEC_DIR)/tools" \
+        --tools "$(SCAN_TOOLS)" \
         --reports-dir "$(REPORT_DIR)" \
-        --mode "$(SCAN_MODE)"
+        --mode "$(SCAN_MODE)" \
+        --repo-name "$(APP_NAME)"
     displayName: Security gate
     condition: and(succeededOrFailed(), eq(variables['SCAN_PREPARED'], 'true'))
 

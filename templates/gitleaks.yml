@@ -1,5 +1,0 @@
-# Secret scanning (Gitleaks). Runs only if the scan target was resolved.
-steps:
-  - bash: '"$(SEC_DIR)/scripts/run-gitleaks.sh"'
-    displayName: 'Scan: Gitleaks (secrets)'
-    condition: and(succeededOrFailed(), eq(variables['SCAN_PREPARED'], 'true'))

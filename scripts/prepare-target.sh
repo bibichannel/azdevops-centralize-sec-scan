@@ -10,21 +10,24 @@
 #                               default branch: the commits brought by the last merge
 #   full (scheduled)         -> default branch, full git history, full SAST
 #
-# It also neutralises repo-level suppression files (.gitleaksignore,
-# .semgrepignore, .trivyignore) so developers cannot silence the scanners from
-# the application repository.
+# It also neutralises repo-level suppression files declared by the enabled
+# tools (TOOL_SUPPRESSION_FILES in tools/<tool>/tool.env, e.g. .gitleaksignore,
+# .semgrepignore) so developers cannot silence the scanners from the app repo.
 #
-# Outputs (pipeline variables): SCAN_TARGET_SHA, SCAN_DESCRIPTION,
-#   GITLEAKS_SCOPE (range|full), GITLEAKS_LOG_OPTS, SEMGREP_BASELINE (sha|none),
+# Outputs (pipeline variables, tool-neutral so every plugin can use them):
+#   SCAN_TARGET_SHA, SCAN_DESCRIPTION,
+#   SCAN_HISTORY_RANGE  "<base>..<sha>" or "none" (= full git history)
+#   SCAN_BASELINE_SHA   commit for diff-aware scanners, or "none" (= full scan)
 #   SCAN_PREPARED=true  + $REPORT_DIR/scan-context.json
 # -----------------------------------------------------------------------------
 set -euo pipefail
 # shellcheck source=scripts/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
-require_env SCAN_MODE APP_DIR REPORT_DIR
+require_env SCAN_MODE APP_DIR REPORT_DIR SEC_DIR
 DEFAULT_BRANCH="${DEFAULT_BRANCH:-main}"
-SEMGREP_DIFF_AWARE="${SEMGREP_DIFF_AWARE:-true}"
+DIFF_AWARE="${DIFF_AWARE:-true}"
+SCAN_TOOLS="${SCAN_TOOLS:-gitleaks semgrep trivy}"
 
 BUILD_REASON="$(val "${BUILD_REASON:-}")"
 PR_ID="$(val "${PR_ID:-}")"
@@ -55,9 +58,8 @@ fetch_branch() {
 APP_REPO="$(repo_from_url "$(git remote get-url origin)")"
 [[ -n "$APP_NAME" ]] || APP_NAME="$APP_REPO"
 
-GITLEAKS_SCOPE="full"
-GITLEAKS_LOG_OPTS=""
-SEMGREP_BASELINE="none"
+HISTORY_RANGE="none"
+BASELINE_SHA="none"
 
 case "$SCAN_MODE" in
 # ----------------------------------------------------------------------------
@@ -86,9 +88,8 @@ pr)
 
   TARGET_SHA="$(git rev-parse HEAD)"
   BASE_SHA="$(git merge-base HEAD "refs/remotes/origin/${TARGET}")"
-  GITLEAKS_SCOPE="range"
-  GITLEAKS_LOG_OPTS="${BASE_SHA}..${TARGET_SHA}"
-  [[ "$SEMGREP_DIFF_AWARE" == "true" ]] && SEMGREP_BASELINE="$BASE_SHA"
+  HISTORY_RANGE="${BASE_SHA}..${TARGET_SHA}"
+  [[ "$DIFF_AWARE" == "true" ]] && BASELINE_SHA="$BASE_SHA"
   SCAN_BRANCH="$SOURCE"
   DESCRIPTION="PR !${PR_ID} ${SOURCE:-?} -> ${TARGET} (merge commit)"
   ;;
@@ -109,16 +110,14 @@ ci)
     # Post-merge scan: everything the last merge brought in. For a merge
     # commit, <sha>~1..<sha> contains all commits of the merged branch.
     if git rev-parse --quiet --verify "${TARGET_SHA}~1" >/dev/null; then
-      GITLEAKS_SCOPE="range"
-      GITLEAKS_LOG_OPTS="${TARGET_SHA}~1..${TARGET_SHA}"
+      HISTORY_RANGE="${TARGET_SHA}~1..${TARGET_SHA}"
     fi
-    SEMGREP_BASELINE="none" # report the full state of the default branch
+    BASELINE_SHA="none" # report the full state of the default branch
   else
     BASE_SHA="$(git merge-base "$TARGET_SHA" "refs/remotes/origin/${DEFAULT_BRANCH}" || true)"
     if [[ -n "$BASE_SHA" ]]; then
-      GITLEAKS_SCOPE="range"
-      GITLEAKS_LOG_OPTS="${BASE_SHA}..${TARGET_SHA}"
-      [[ "$SEMGREP_DIFF_AWARE" == "true" ]] && SEMGREP_BASELINE="$BASE_SHA"
+      HISTORY_RANGE="${BASE_SHA}..${TARGET_SHA}"
+      [[ "$DIFF_AWARE" == "true" ]] && BASELINE_SHA="$BASE_SHA"
     else
       warn "branch '${BRANCH}' shares no history with '${DEFAULT_BRANCH}', scanning full history"
     fi
@@ -142,17 +141,31 @@ full)
 esac
 
 # ---------------------------------------------------------------------------
-# Neutralise repo-level suppression files. They are removed in a throw-away
-# local commit (never pushed) so that Semgrep's diff-aware mode still sees a
-# clean working tree. The secret scan range above ends at TARGET_SHA, so this
-# commit is never part of what is scanned for secrets.
+# Neutralise repo-level suppression files of the enabled tools. They are
+# removed in a throw-away local commit (never pushed) so that diff-aware
+# scanners still see a clean working tree. The history range above ends at
+# TARGET_SHA, so this commit is never part of what is scanned.
 # ---------------------------------------------------------------------------
-mapfile -t SUPPRESSION_FILES < <(git ls-files -- \
-  ':(glob)**/.gitleaksignore' ':(glob)**/.semgrepignore' \
-  ':(glob)**/.trivyignore' ':(glob)**/.trivyignore.yaml')
+PATHSPECS=()
+read -ra TOOLS <<<"$SCAN_TOOLS"
+for tool in "${TOOLS[@]}"; do
+  env_file="$SEC_DIR/tools/$tool/tool.env"
+  [[ -f "$env_file" ]] || die "tool '$tool' is not installed in sec-01 (missing $env_file)"
+  files="$(
+    # shellcheck disable=SC1090
+    source "$env_file"
+    printf '%s' "${TOOL_SUPPRESSION_FILES:-}"
+  )"
+  read -ra names <<<"$files"
+  for name in "${names[@]}"; do PATHSPECS+=(":(glob)**/${name}"); done
+done
+SUPPRESSION_FILES=()
+if ((${#PATHSPECS[@]} > 0)); then
+  mapfile -t SUPPRESSION_FILES < <(git ls-files -- "${PATHSPECS[@]}")
+fi
 if ((${#SUPPRESSION_FILES[@]} > 0)); then
   for f in "${SUPPRESSION_FILES[@]}"; do
-    warn "ignoring repo-level suppression file '${f}' - request an exception in sec-01/policies/exceptions.yaml instead"
+    warn "ignoring repo-level suppression file '${f}' - request an exception in sec-01/policies instead"
   done
   git rm --quiet -- "${SUPPRESSION_FILES[@]}"
   git -c user.name="sec-01 pipeline" -c user.email="sec-01@pipeline.local" \
@@ -161,27 +174,27 @@ fi
 
 setvar SCAN_TARGET_SHA "$TARGET_SHA"
 setvar SCAN_DESCRIPTION "$DESCRIPTION"
-setvar GITLEAKS_SCOPE "$GITLEAKS_SCOPE"
-setvar GITLEAKS_LOG_OPTS "${GITLEAKS_LOG_OPTS:-none}"
-setvar SEMGREP_BASELINE "$SEMGREP_BASELINE"
+setvar SCAN_HISTORY_RANGE "$HISTORY_RANGE"
+setvar SCAN_BASELINE_SHA "$BASELINE_SHA"
 
-if [[ "$GITLEAKS_SCOPE" == "range" ]]; then
-  SECRET_SCOPE="commits ${GITLEAKS_LOG_OPTS} ($(git rev-list --count "$GITLEAKS_LOG_OPTS") commit(s))"
+if [[ "$HISTORY_RANGE" != "none" ]]; then
+  HISTORY_SCOPE="commits ${HISTORY_RANGE} ($(git rev-list --count "$HISTORY_RANGE") commit(s))"
 else
-  SECRET_SCOPE="full git history"
+  HISTORY_SCOPE="full git history"
 fi
-if [[ "$SEMGREP_BASELINE" == "none" ]]; then
-  SAST_SCOPE="all tracked files"
+if [[ "$BASELINE_SHA" == "none" ]]; then
+  BASELINE_SCOPE="all tracked files"
 else
-  SAST_SCOPE="new findings only, compared to ${SEMGREP_BASELINE:0:10}"
+  BASELINE_SCOPE="new findings only, compared to ${BASELINE_SHA:0:10}"
 fi
 
-SUPPRESSIONS_JSON="$(printf '%s\n' "${SUPPRESSION_FILES[@]}")" \
+SUPPRESSIONS_LIST="$(printf '%s\n' "${SUPPRESSION_FILES[@]}")" \
 CTX_MODE="$SCAN_MODE" CTX_REPO="$APP_NAME" CTX_BRANCH="$SCAN_BRANCH" CTX_SHA="$TARGET_SHA" \
-CTX_DESC="$DESCRIPTION" CTX_GL="$SECRET_SCOPE" CTX_SG="$SAST_SCOPE" CTX_PR="$PR_ID" \
+CTX_DESC="$DESCRIPTION" CTX_HISTORY="$HISTORY_SCOPE" CTX_BASELINE="$BASELINE_SCOPE" CTX_PR="$PR_ID" \
+CTX_TOOLS="$SCAN_TOOLS" \
 python3 - "$REPORT_DIR/scan-context.json" <<'PY'
 import json, os, sys
-files = [l for l in os.environ.get("SUPPRESSIONS_JSON", "").splitlines() if l]
+files = [l for l in os.environ.get("SUPPRESSIONS_LIST", "").splitlines() if l]
 ctx = {
     "mode": os.environ["CTX_MODE"],
     "repo_name": os.environ["CTX_REPO"],
@@ -189,8 +202,9 @@ ctx = {
     "target_sha": os.environ["CTX_SHA"],
     "pull_request_id": os.environ["CTX_PR"] or None,
     "description": os.environ["CTX_DESC"],
-    "gitleaks_scope": os.environ["CTX_GL"],
-    "semgrep_scope": os.environ["CTX_SG"],
+    "tools": os.environ["CTX_TOOLS"].split(),
+    "history_scope": os.environ["CTX_HISTORY"],
+    "baseline_scope": os.environ["CTX_BASELINE"],
     "neutralized_files": files,
 }
 with open(sys.argv[1], "w", encoding="utf-8") as fh:
@@ -199,6 +213,7 @@ PY
 
 log "target     : ${DESCRIPTION}"
 log "commit     : ${TARGET_SHA}"
-log "secrets    : ${SECRET_SCOPE}"
-log "SAST       : ${SAST_SCOPE}"
+log "tools      : ${SCAN_TOOLS}"
+log "history    : ${HISTORY_SCOPE}   (history-based tools, e.g. gitleaks)"
+log "baseline   : ${BASELINE_SCOPE}   (diff-aware tools, e.g. semgrep)"
 setvar SCAN_PREPARED "true"

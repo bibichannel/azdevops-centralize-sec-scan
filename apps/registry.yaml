@@ -1,0 +1,55 @@
+# =============================================================================
+# Application registry - the single source of truth for which repositories are
+# scanned and how. Owned by the Security team (changes via PR on sec-01).
+#
+# After editing:   make generate   (writes apps/<name>/security-{pr,ci,full}.yml)
+#                  make check      (validates registry, tools, policy, sync)
+# Then onboard the new app in Azure DevOps: scripts/onboard_azure.py (or manually,
+# docs/setup-azure-devops.md).
+#
+# Per-app keys (all optional except name; defaults come from `defaults`):
+#   name            id used for file names, policy overrides and exceptions
+#   repository      Azure Repos name (default: name)
+#   project         Azure DevOps project of the repository
+#   default_branch  protected branch, target of PRs
+#   ci_branches     branches whose pushes trigger the CI scan
+#   tools           replaces the default tool list
+#   extra_tools     appended to the tool list (e.g. [checkov])
+#   pool            agent pool, e.g. {name: MySelfHostedPool}
+#   timeout_minutes job timeout
+#   full_scan_cron  cron (UTC) of the weekly full scan; "H" = minute derived from
+#                   the app name, so 50 apps do not all start at the same minute
+#   settings        UPPER_SNAKE_CASE keys, merged over defaults.settings and
+#                   exported as environment variables to every scanner
+# =============================================================================
+version: 1
+
+defaults:
+  project: YourProject                 # <-- CHANGE
+  default_branch: main
+  ci_branches: [dev, main]
+  tools: [gitleaks, semgrep, trivy]
+  pool:
+    vmImage: ubuntu-latest
+  timeout_minutes: 30
+  full_scan_cron: "H 19 * * 0"         # Sunday ~19:xx UTC = Monday ~02:xx Asia/Saigon
+  settings:
+    DIFF_AWARE: true                   # PR / feature branch: only new findings (diff-aware tools)
+    ALLOW_INLINE_SUPPRESSIONS: false   # ignore gitleaks:allow / nosemgrep in app code
+    SEMGREP_RULESETS: [p/python]
+    TRIVY_REQUIRE_MANIFEST: true
+
+apps:
+  - name: dev-01
+
+  - name: dev-02
+    # repository: payments-api         # if the Azure repo name differs from `name`
+    ci_branches: [develop, main]
+
+  - name: dev-03
+    extra_tools: [checkov]             # has Terraform / Dockerfiles
+    settings:
+      SEMGREP_RULESETS: [p/python, p/django]
+
+  - name: dev-04
+    # onboarding in audit mode: see policies/repos/dev-04.yaml

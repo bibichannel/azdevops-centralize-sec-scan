@@ -1,7 +1,7 @@
 # Organisation-specific Semgrep rules, added on top of the registry rulesets
-# (template parameter `semgrepRulesets`, default: p/python).
+# (setting SEMGREP_RULESETS in apps/registry.yaml, default: p/python).
 # Severity: ERROR -> HIGH (blocking), WARNING -> MEDIUM (warning), INFO -> LOW.
-# Test changes with:  semgrep --test configs/semgrep/rules
+# Test changes with:  semgrep --test tools/semgrep/rules
 rules:
   - id: sec01.python.eval-exec-on-dynamic-input
     languages: [python]

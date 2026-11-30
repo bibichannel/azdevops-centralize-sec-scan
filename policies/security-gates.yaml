@@ -9,6 +9,15 @@
 #   semgrep  : ERROR -> HIGH, WARNING -> MEDIUM, INFO -> LOW
 #              (CRITICAL/HIGH/MEDIUM/LOW are kept as-is)
 #   trivy    : native severity (CRITICAL/HIGH/MEDIUM/LOW/UNKNOWN)
+#   SARIF tools (TOOL_FORMAT=sarif, e.g. checkov):
+#              security-severity score >=9 CRITICAL, >=7 HIGH, >=4 MEDIUM, >0 LOW
+#              otherwise level error -> HIGH, warning -> MEDIUM, note -> LOW
+#
+# EVERY tool in tools/ that is enabled for an app MUST have an entry under
+# `tools:` - a tool without policy fails the gate (fail closed).
+#
+# Per-app overrides: policies/repos/<app>.yaml (same schema, only `enforcement`,
+# `tools` and `max_annotations` can be overridden).
 #
 #   fail_on : severities that block the pipeline (=> block the PR merge)
 #   warn_on : severities reported as warnings, never blocking
@@ -43,6 +52,14 @@ tools:
     # true = a CRITICAL vulnerability with no fixed version yet is a warning
     # instead of blocking (the developer cannot fix it by upgrading).
     unfixed_is_warning: false
+
+  # Optional plugin (enable per app with `extra_tools: [checkov]`).
+  # Without a Prisma Cloud key every failed check is SARIF "error" -> HIGH,
+  # so start with warnings only and tighten later.
+  checkov:
+    enabled: true
+    fail_on: []
+    warn_on: [CRITICAL, HIGH, MEDIUM]
 
 exceptions:
   # An exception can never be valid for longer than this many days from today.
