@@ -12,8 +12,24 @@ import sys
 from pathlib import Path
 
 
+def log_call(record):
+    with open(os.environ["FAKE_DOCKER_LOG"], "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record) + "\n")
+
+
 def main(argv):
     if not argv or argv[0] == "pull":
+        return 0
+    if argv[0] == "build":
+        log_call({"command": "build", "args": argv[1:]})
+        return int(os.environ.get("FAKE_DOCKER_BUILD_EXIT", "0"))
+    if argv[0] == "save":
+        log_call({"command": "save", "args": argv[1:]})
+        out = argv[argv.index("--output") + 1]
+        Path(out).write_bytes(b"fake image tarball\n" * 64)
+        return 0
+    if argv[:2] == ["image", "inspect"]:
+        print("sha256:" + "ab" * 32)
         return 0
     assert argv[0] == "run", argv
     args = argv[1:]
@@ -59,7 +75,13 @@ def main(argv):
         host(value("--sarif-output")).write_text('{"runs": []}')
     elif entrypoint == "trivy":
         out = host(value("--output"))
-        out.write_text(json.dumps({"Results": []}) if tool_args[0] == "fs" else '{"runs": []}')
+        if tool_args[0] == "fs":
+            out.write_text(json.dumps({"Results": []}))
+        elif tool_args[0] == "image":
+            assert host(value("--input")).exists(), "image tarball must be mounted"
+            out.write_text(os.environ.get("FAKE_TRIVY_IMAGE_OUTPUT", json.dumps({"Results": []})))
+        else:
+            out.write_text('{"runs": []}')
     elif entrypoint == "checkov":
         out_dir = host(value("--output-file-path"))
         out_dir.mkdir(parents=True, exist_ok=True)

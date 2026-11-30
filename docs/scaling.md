@@ -70,6 +70,7 @@ Lợi ích đi kèm:
 |---|---|
 | Nhánh trigger CI, default branch, project, pool, timeout, lịch full scan | `apps/registry.yaml` |
 | Danh sách tool | `apps/registry.yaml` (`tools` thay thế toàn bộ, `extra_tools` thêm vào) |
+| Build và scan container image | `apps/registry.yaml` → khối `image:` ([image-scanning.md](image-scanning.md)) |
 | Rulesets Semgrep, diff-aware, bắt buộc manifest, … | `apps/registry.yaml` → `settings` (được export thành env var cho mọi tool) |
 | Ngưỡng fail/warn, enforce/audit | `policies/repos/<app>.yaml` |
 | Exception | `policies/exceptions/<app>.yaml` (chỉ áp dụng cho app đó) |

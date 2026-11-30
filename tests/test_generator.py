@@ -84,6 +84,42 @@ class TestRegistry(unittest.TestCase):
                     self.load(apps_yaml)
 
 
+class TestImageConfig(unittest.TestCase):
+    def load(self, apps_yaml: str):
+        return gen.load_registry(registry(BASE + textwrap.indent(textwrap.dedent(apps_yaml), "  ")), TOOLS)
+
+    def test_image_defaults_and_render(self):
+        app = self.load("- name: dev-01\n  image: {dockerfile: docker/Dockerfile}\n")[0]
+        self.assertEqual(app.image, {"name": "dev-01", "dockerfile": "docker/Dockerfile", "context": ".",
+                                     "tools": ["trivy-image"], "modes": ["ci", "full"]})
+        ci = yaml.safe_load(gen.render(app, "ci"))
+        pr = yaml.safe_load(gen.render(app, "pr"))
+        self.assertEqual(ci["extends"]["template"], "../../templates/secure-build.yml")
+        self.assertEqual(ci["extends"]["parameters"]["imageTools"], ["trivy-image"])
+        self.assertEqual(ci["extends"]["parameters"]["image"]["dockerfile"], "docker/Dockerfile")
+        self.assertEqual(pr["extends"]["template"], "../../templates/security-scan.yml")
+        self.assertNotIn("image", pr["extends"]["parameters"])
+
+    def test_image_in_pr_when_requested(self):
+        app = self.load("- name: dev-01\n  image: {modes: [pr, ci]}\n")[0]
+        self.assertEqual(yaml.safe_load(gen.render(app, "pr"))["extends"]["template"], "../../templates/secure-build.yml")
+        self.assertEqual(yaml.safe_load(gen.render(app, "full"))["extends"]["template"], "../../templates/security-scan.yml")
+
+    def test_image_errors(self):
+        cases = {
+            "without '..'": "- name: x\n  image: {dockerfile: ../Dockerfile}\n",
+            "relative": "- name: x\n  image: {context: /etc}\n",
+            "scans source code": "- name: x\n  image: {tools: [trivy]}\n",
+            "scan images, not source": "- name: x\n  tools: [gitleaks, trivy-image]\n",
+            "subset": "- name: x\n  image: {modes: [nightly]}\n",
+            "unknown image key": "- name: x\n  image: {registry: acr}\n",
+        }
+        for expected, apps_yaml in cases.items():
+            with self.subTest(expected):
+                with self.assertRaisesRegex(gen.RegistryError, expected):
+                    self.load(apps_yaml)
+
+
 class TestRender(unittest.TestCase):
     def setUp(self):
         self.app = gen.load_registry(registry(BASE + "  - name: dev-02\n    ci_branches: [develop, main]\n"), TOOLS)[0]

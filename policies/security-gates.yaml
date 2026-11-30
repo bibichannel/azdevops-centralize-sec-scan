@@ -53,6 +53,15 @@ tools:
     # instead of blocking (the developer cannot fix it by upgrading).
     unfixed_is_warning: false
 
+  # Container image scan (stage "Image security" - apps with an `image:` block).
+  # Base images carry many OS CVEs without an upstream fix yet: those are
+  # warnings, a fixable CRITICAL (or any secret in the image) blocks.
+  trivy-image:
+    enabled: true
+    fail_on: [CRITICAL]
+    warn_on: [HIGH]
+    unfixed_is_warning: true
+
   # Optional plugin (enable per app with `extra_tools: [checkov]`).
   # Without a Prisma Cloud key every failed check is SARIF "error" -> HIGH,
   # so start with warnings only and tighten later.

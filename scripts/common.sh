@@ -22,11 +22,16 @@ val() {
   printf '%s' "$v"
 }
 
-# Set a variable for the following pipeline steps (and for local tests).
+# Set a variable for the following steps of this job and, as an output
+# variable (<step name>.<NAME>), for later jobs / stages. Also recorded in
+# $SCAN_ENV_FILE for local tests.
 setvar() {
   local name="$1" value="$2"
   export "$name=$value"
-  if in_azure; then echo "##vso[task.setvariable variable=${name}]${value}"; fi
+  if in_azure; then
+    echo "##vso[task.setvariable variable=${name}]${value}"
+    echo "##vso[task.setvariable variable=${name};isOutput=true]${value}"
+  fi
   if [[ -n "${SCAN_ENV_FILE:-}" ]]; then printf '%s=%s\n' "$name" "$value" >>"$SCAN_ENV_FILE"; fi
 }
 

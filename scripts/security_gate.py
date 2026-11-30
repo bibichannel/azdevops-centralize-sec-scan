@@ -521,6 +521,43 @@ def parse_trivy(tool: str, data: Any) -> tuple[list[Finding], list[str]]:
                     url=v.get("PrimaryURL"),
                 )
             )
+        # Secrets found in files (e.g. baked into image layers)
+        for sec in result.get("Secrets") or []:
+            rule = str(sec.get("RuleID") or "secret")
+            sev = str(sec.get("Severity") or "CRITICAL").upper()
+            line = sec.get("StartLine")
+            findings.append(
+                Finding(
+                    tool=tool,
+                    rule_id=rule,
+                    severity=sev if sev in SEVERITIES else "UNKNOWN",
+                    native_severity=f"SECRET {sev}",
+                    title=str(sec.get("Title") or sec.get("Category") or rule)[:300],
+                    path=target,
+                    line=line if isinstance(line, int) else None,
+                    fingerprints=(f"{rule}:{target}:{line}",),
+                )
+            )
+        # Misconfigurations (only failed checks)
+        for mis in result.get("Misconfigurations") or []:
+            if str(mis.get("Status") or "FAIL").upper() != "FAIL":
+                continue
+            rule = str(mis.get("ID") or mis.get("AVDID") or "misconfig")
+            sev = str(mis.get("Severity") or "UNKNOWN").upper()
+            line = (mis.get("CauseMetadata") or {}).get("StartLine")
+            findings.append(
+                Finding(
+                    tool=tool,
+                    rule_id=rule,
+                    severity=sev if sev in SEVERITIES else "UNKNOWN",
+                    native_severity=sev,
+                    title=str(mis.get("Title") or rule)[:300],
+                    path=target,
+                    line=line if isinstance(line, int) else None,
+                    fingerprints=(f"{rule}:{target}:{line}",),
+                    url=mis.get("PrimaryURL"),
+                )
+            )
     return findings, []
 
 

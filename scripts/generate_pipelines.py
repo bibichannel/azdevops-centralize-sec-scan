@@ -43,7 +43,9 @@ RESERVED_SETTINGS = {"PATH", "HOME", "SHELL", "USER", "PWD", "TMPDIR", "TF_BUILD
                      "REPORT_DIR", "APP_NAME", "DEFAULT_BRANCH"}
 RESERVED_PREFIXES = ("SCAN_", "TOOL_", "BUILD_", "SYSTEM_", "AGENT_", "PR_", "APP_", "RESOURCES_")
 APP_KEYS = {"name", "repository", "project", "default_branch", "ci_branches", "tools", "extra_tools", "pool",
-            "timeout_minutes", "full_scan_cron", "settings"}
+            "timeout_minutes", "full_scan_cron", "settings", "image"}
+IMAGE_KEYS = {"name", "dockerfile", "context", "tools", "modes"}
+IMAGE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]*$")
 
 MODE_HEADER = {
     "pr": [
@@ -78,6 +80,14 @@ class App:
     timeout_minutes: int
     full_scan_cron: str
     settings: dict[str, str] = field(default_factory=dict)
+    image: dict[str, Any] | None = None  # {name, dockerfile, context, tools, modes}
+
+    def builds_image(self, mode: str) -> bool:
+        return bool(self.image) and mode in self.image["modes"]
+
+    @property
+    def all_tools(self) -> list[str]:
+        return self.tools + (self.image["tools"] if self.image else [])
 
     @property
     def repo_path(self) -> str:
@@ -119,6 +129,58 @@ def _resolve_cron(cron: str, name: str, where: str) -> str:
     return " ".join(parts)
 
 
+def _safe_relative(value: Any, where: str) -> str:
+    text = str(value)
+    if not text or text.startswith("/") or ".." in Path(text).parts:
+        raise RegistryError(f"{where}: must be a path relative to the repository root without '..' (got {value!r})")
+    return text
+
+
+def _load_image(entry: dict, name: str, known_tools: dict[str, str], where: str) -> dict[str, Any] | None:
+    image = entry.get("image")
+    if image is None:
+        return None
+    if not isinstance(image, dict):
+        raise RegistryError(f"{where}: image must be a mapping")
+    unknown = set(image) - IMAGE_KEYS
+    if unknown:
+        raise RegistryError(f"{where}: unknown image key(s) {sorted(unknown)}")
+    image_name = str(image.get("name") or name)
+    if not IMAGE_NAME_RE.match(image_name):
+        raise RegistryError(f"{where}: image.name must match {IMAGE_NAME_RE.pattern}")
+    tools = list(image.get("tools") or ["trivy-image"])
+    targets = tool_targets(ROOT / "tools")
+    for t in tools:
+        if t not in known_tools:
+            raise RegistryError(f"{where}: unknown image tool {t!r} (available: {sorted(known_tools)})")
+        if targets.get(t) != "image":
+            raise RegistryError(f"{where}: image tool {t!r} scans source code (TOOL_TARGET=source) - use it in tools/extra_tools")
+    modes = list(image.get("modes") or ["ci", "full"])
+    bad = [m for m in modes if m not in MODES]
+    if bad:
+        raise RegistryError(f"{where}: image.modes must be a subset of {list(MODES)}, got {bad}")
+    return {
+        "name": image_name,
+        "dockerfile": _safe_relative(image.get("dockerfile", "Dockerfile"), f"{where}: image.dockerfile"),
+        "context": _safe_relative(image.get("context", "."), f"{where}: image.context"),
+        "tools": tools,
+        "modes": modes,
+    }
+
+
+def tool_targets(tools_dir: Path) -> dict[str, str]:
+    """{tool: 'source' | 'image'} from TOOL_TARGET in tools/<tool>/tool.env."""
+    out = {}
+    for env in sorted(tools_dir.glob("*/tool.env")):
+        if env.parent.name.startswith(("_", ".")):
+            continue
+        target = gate.read_tool_env(env).get("TOOL_TARGET", "source")
+        if target not in ("source", "image"):
+            raise RegistryError(f"tools/{env.parent.name}/tool.env: TOOL_TARGET must be source or image")
+        out[env.parent.name] = target
+    return out
+
+
 def load_registry(path: Path, known_tools: dict[str, str]) -> list[App]:
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -133,6 +195,7 @@ def load_registry(path: Path, known_tools: dict[str, str]) -> list[App]:
     if not isinstance(entries, list) or not entries:
         raise RegistryError(f"{path}: 'apps' must be a non-empty list")
 
+    targets = tool_targets(ROOT / "tools")
     apps: list[App] = []
     seen: set[str] = set()
     for i, entry in enumerate(entries, start=1):
@@ -170,6 +233,9 @@ def load_registry(path: Path, known_tools: dict[str, str]) -> list[App]:
                 raise RegistryError(f"{where}: unknown tool {t!r} (available: {sorted(known_tools)})")
         if len(set(tools)) != len(tools):
             raise RegistryError(f"{where}: duplicate tools {tools}")
+        wrong = [t for t in tools if targets.get(t, "source") != "source"]
+        if wrong:
+            raise RegistryError(f"{where}: {wrong} scan images, not source code - put them under image.tools")
 
         settings: dict[str, str] = {}
         for source, block in (("defaults", defaults.get("settings") or {}), (where, entry.get("settings") or {})):
@@ -195,6 +261,7 @@ def load_registry(path: Path, known_tools: dict[str, str]) -> list[App]:
                 timeout_minutes=int(pick("timeout_minutes", 30)),
                 full_scan_cron=_resolve_cron(pick("full_scan_cron", "H 19 * * 0"), name, where),
                 settings=settings,
+                image=_load_image(entry, name, known_tools, where),
             )
         )
     return apps
@@ -227,6 +294,12 @@ def render(app: App, mode: str) -> str:
         "#",
     ]
     lines += [f"# {line}" for line in MODE_HEADER[mode]]
+    if app.builds_image(mode):
+        lines += [
+            "#",
+            "# Stages (sequential): 1. source scan + gate -> 2. build image (docker save",
+            "# artifact) -> 3. image scan + gate. See templates/secure-build.yml.",
+        ]
     lines += ["# " + "=" * 77, f"name: {app.pipeline_name(mode)}-$(Date:yyyyMMdd)$(Rev:.r)", "", "trigger: none", "pr: none", ""]
     if mode == "full":
         lines += [
@@ -249,8 +322,9 @@ def render(app: App, mode: str) -> str:
     if mode == "ci":
         lines += ["      trigger:", "        branches:", "          include:"]
         lines += [f"            - {_q(b)}" for b in app.ci_branches]
-    lines += ["", "extends:", "  template: ../../templates/security-scan.yml", "  parameters:"]
-    params = {
+    template = "secure-build.yml" if app.builds_image(mode) else "security-scan.yml"
+    lines += ["", "extends:", f"  template: ../../templates/{template}", "  parameters:"]
+    params: dict[str, Any] = {
         "mode": mode,
         "app": {"name": app.name, "defaultBranch": app.default_branch},
         "tools": app.tools,
@@ -258,6 +332,9 @@ def render(app: App, mode: str) -> str:
         "timeoutInMinutes": app.timeout_minutes * (2 if mode == "full" else 1),
         "settings": app.settings,
     }
+    if app.builds_image(mode):
+        params["image"] = {k: app.image[k] for k in ("name", "dockerfile", "context")}
+        params["imageTools"] = app.image["tools"]
     return "\n".join(lines) + "\n" + _block(params, 4)
 
 
@@ -283,7 +360,7 @@ def validate_policies(apps: list[App], known_tools: dict[str, str], today: dt.da
         except gate.GateConfigError as exc:
             errors.append(f"{app.name}: {exc}")
             continue
-        for tool in app.tools:
+        for tool in app.all_tools:
             if tool not in policy.tools:
                 errors.append(f"{app.name}: tool {tool!r} has no policy - add tools.{tool} to policies/security-gates.yaml")
 

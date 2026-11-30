@@ -8,6 +8,7 @@ Mỗi thư mục `tools/<name>/` là một scanner. Pipeline chạy các tool đ
 | `semgrep` | SAST | `semgrep` | ✔ |
 | `trivy` | SCA (dependencies) | `trivy` | ✔ |
 | `checkov` | IaC misconfiguration | `sarif` | tuỳ chọn (`extra_tools: [checkov]`) |
+| `trivy-image` | Container image (OS/lib CVE, secret trong layer) | `trivy` | khi app có khối `image:` (xem [docs/image-scanning.md](../docs/image-scanning.md)) |
 | `_template` | khung mẫu, không bao giờ được chạy | — | — |
 
 ## Contract
@@ -26,6 +27,7 @@ tools/<name>/
 | `TOOL_IMAGE` | ✔ | Image đã pin version, nên pin theo digest. Không dùng `:latest` |
 | `TOOL_FORMAT` | ✔ | Parser của gate: `sarif` (mọi tool xuất SARIF 2.1.0), hoặc `gitleaks`, `semgrep`, `trivy` |
 | `TOOL_SUPPRESSION_FILES` | | Các file trong repo app có thể làm tool im lặng. `prepare-target.sh` vô hiệu hoá chúng ở mọi cấp thư mục |
+| `TOOL_TARGET` | | `source` (mặc định, scan bản checkout của repo app) hoặc `image` (scan `$IMAGE_TAR`, chạy ở stage *Image security*) |
 | `TOOL_DESCRIPTION` | | Mô tả ngắn |
 
 **`run.sh`** được `scripts/run-tool.sh` gọi, với các biến môi trường liệt kê trong `tools/_template/run.sh`. Quy tắc:

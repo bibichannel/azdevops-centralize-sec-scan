@@ -6,8 +6,9 @@
 # repository resource with alias `app`.
 #
 # Why one job with steps (and not one job / stage per tool): see
-# docs/design-decisions.md. The template is a `jobs` template, so a caller can
-# still wrap it in a stage of a bigger pipeline.
+# docs/design-decisions.md. The template is a `jobs` template, so it is also
+# used as stage 1 of templates/secure-build.yml (source scan -> build image ->
+# image scan).
 # -----------------------------------------------------------------------------
 parameters:
   - name: mode
@@ -38,24 +39,12 @@ jobs:
     pool: ${{ parameters.pool }}
     timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
     variables:
-      - name: SEC_DIR
-        value: $(Build.SourcesDirectory)/sec
-      - name: APP_DIR
-        value: $(Build.SourcesDirectory)/app
-      - name: REPORT_DIR
-        value: $(Build.ArtifactStagingDirectory)/security-reports
-      - name: SCAN_MODE
-        value: ${{ parameters.mode }}
-      - name: APP_NAME
-        value: ${{ parameters.app.name }}
-      - name: DEFAULT_BRANCH
-        value: ${{ parameters.app.defaultBranch }}
-      - name: SCAN_TOOLS
-        value: ${{ join(' ', parameters.tools) }}
-      # App/tool settings (e.g. SEMGREP_RULESETS, DIFF_AWARE) become env vars of every step.
-      - ${{ each setting in parameters.settings }}:
-          - name: ${{ setting.key }}
-            value: ${{ setting.value }}
+      - template: vars/common.yml
+        parameters:
+          mode: ${{ parameters.mode }}
+          app: ${{ parameters.app }}
+          tools: ${{ parameters.tools }}
+          settings: ${{ parameters.settings }}
     steps:
       - checkout: self
         path: s/sec
@@ -69,6 +58,7 @@ jobs:
         clean: true
 
       - bash: '"$(SEC_DIR)/scripts/prepare-target.sh"'
+        name: prepare            # exposes prepare.SCAN_TARGET_SHA to later stages
         displayName: Resolve scan target
         env:
           BUILD_REASON: $(Build.Reason)

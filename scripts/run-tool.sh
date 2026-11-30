@@ -15,7 +15,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 TOOL="${1:-}"
 [[ "$TOOL" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "usage: run-tool.sh <tool> (lowercase name of a folder in tools/)"
-require_env APP_DIR SEC_DIR REPORT_DIR
+require_env SEC_DIR REPORT_DIR # APP_DIR / IMAGE_TAR are required by the plugins that use them
 
 TOOL_DIR="$SEC_DIR/tools/$TOOL"
 [[ -f "$TOOL_DIR/run.sh" && -f "$TOOL_DIR/tool.env" ]] || die "tool '$TOOL' not found: $TOOL_DIR must contain run.sh and tool.env"

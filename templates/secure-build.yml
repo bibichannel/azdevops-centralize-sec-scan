@@ -1,0 +1,149 @@
+# -----------------------------------------------------------------------------
+# Secure build flow (stages, run SEQUENTIALLY):
+#
+#   1. source_security  source scan (gitleaks, semgrep, trivy fs, ...) + GATE 1
+#   2. build_image      checkout the exact commit scanned in stage 1, docker build,
+#                       docker save -> pipeline artifact "image-<app>" (no registry)
+#   3. image_security   trivy image on the tarball + GATE 2
+#
+# A stage only starts when the previous one succeeded, so a failing gate stops
+# the flow. Stages are used here (unlike inside the source scan) because these
+# are distinct phases handing an artifact to each other: see
+# docs/design-decisions.md ADR-4.
+#
+# Contract: the calling pipeline MUST declare the application repository as a
+# repository resource with alias `app` (pipelines generated from apps/registry.yaml).
+# -----------------------------------------------------------------------------
+parameters:
+  - name: mode
+    type: string
+    values: [pr, ci, full]
+  - name: app
+    type: object                # {name, defaultBranch}
+  - name: tools                 # source scanners (stage 1)
+    type: object
+    default: [gitleaks, semgrep, trivy]
+  - name: settings
+    type: object
+    default: {}
+  - name: image
+    type: object                # {name, dockerfile, context}
+  - name: imageTools            # image scanners (stage 3)
+    type: object
+    default: [trivy-image]
+  - name: pool
+    type: object
+    default:
+      vmImage: ubuntu-latest
+  - name: timeoutInMinutes
+    type: number
+    default: 30
+
+stages:
+  # ---------------------------------------------------------------- stage 1 --
+  - stage: source_security
+    displayName: 1. Source security
+    jobs:
+      - template: security-scan.yml
+        parameters:
+          mode: ${{ parameters.mode }}
+          app: ${{ parameters.app }}
+          tools: ${{ parameters.tools }}
+          settings: ${{ parameters.settings }}
+          pool: ${{ parameters.pool }}
+          timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
+
+  # ---------------------------------------------------------------- stage 2 --
+  - stage: build_image
+    displayName: 2. Build image
+    dependsOn: source_security
+    condition: succeeded()
+    jobs:
+      - job: build
+        displayName: Build ${{ parameters.app.name }} image (artifact)
+        pool: ${{ parameters.pool }}
+        timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
+        variables:
+          - template: vars/common.yml
+            parameters:
+              mode: ${{ parameters.mode }}
+              app: ${{ parameters.app }}
+              tools: ${{ parameters.imageTools }}
+              settings: ${{ parameters.settings }}
+          # The commit stage 1 actually scanned (never re-resolve the ref).
+          - name: SCAN_TARGET_SHA
+            value: $[ stageDependencies.source_security.security_scan.outputs['prepare.SCAN_TARGET_SHA'] ]
+          - name: IMAGE_DIR
+            value: $(Build.ArtifactStagingDirectory)/image
+          - name: IMAGE_NAME
+            value: ${{ parameters.image.name }}
+          - name: IMAGE_DOCKERFILE
+            value: ${{ parameters.image.dockerfile }}
+          - name: IMAGE_CONTEXT
+            value: ${{ parameters.image.context }}
+        steps:
+          - checkout: self
+            path: s/sec
+            fetchDepth: 1
+            clean: true
+
+          - checkout: app
+            path: s/app
+            fetchDepth: 0
+            persistCredentials: true
+            clean: true
+
+          - bash: '"$(SEC_DIR)/scripts/checkout-target.sh"'
+            displayName: Check out the scanned commit
+            env:
+              PR_ID: $(System.PullRequest.PullRequestId)
+
+          - bash: '"$(SEC_DIR)/scripts/build-image.sh"'
+            name: build
+            displayName: docker build + docker save
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish image artifact
+            inputs:
+              targetPath: $(IMAGE_DIR)
+              artifact: image-${{ parameters.app.name }}
+
+  # ---------------------------------------------------------------- stage 3 --
+  - stage: image_security
+    displayName: 3. Image security
+    dependsOn: build_image
+    condition: succeeded()
+    jobs:
+      - job: image_scan
+        displayName: Scan ${{ parameters.app.name }} image
+        pool: ${{ parameters.pool }}
+        timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
+        variables:
+          - template: vars/common.yml
+            parameters:
+              mode: ${{ parameters.mode }}
+              app: ${{ parameters.app }}
+              tools: ${{ parameters.imageTools }}
+              settings: ${{ parameters.settings }}
+          - name: IMAGE_DIR
+            value: $(Pipeline.Workspace)/image-${{ parameters.app.name }}
+        steps:
+          - checkout: self
+            path: s/sec
+            fetchDepth: 1
+            clean: true
+
+          - download: current
+            displayName: Download image artifact
+            artifact: image-${{ parameters.app.name }}
+
+          - bash: '"$(SEC_DIR)/scripts/prepare-image-scan.sh"'
+            name: prepare
+            displayName: Prepare image scan
+
+          - ${{ each tool in parameters.imageTools }}:
+              - template: steps/run-tool.yml
+                parameters:
+                  tool: ${{ tool }}
+
+          - template: steps/security-gate.yml

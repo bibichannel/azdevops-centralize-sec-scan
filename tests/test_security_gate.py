@@ -507,6 +507,31 @@ class TestPerRepoConfiguration(GateTestCase):
         self.assertEqual(self.run_gate(extra=["--validate-only"]), 2)
 
 
+class TestTrivyImageReport(GateTestCase):
+    def test_secrets_and_misconfigurations_are_parsed(self):
+        report = {"Results": [
+            {"Target": "/app/.env", "Secrets": [{"RuleID": "aws-access-key-id", "Severity": "CRITICAL",
+                                                 "Title": "AWS Access Key ID", "StartLine": 2}]},
+            {"Target": "Dockerfile", "Misconfigurations": [
+                {"ID": "DS002", "Severity": "HIGH", "Title": "Image user should not be root", "Status": "FAIL"},
+                {"ID": "DS001", "Severity": "MEDIUM", "Title": "passes", "Status": "PASS"}]},
+        ]}
+        self.write_report("trivy-image", report)
+        self.assertEqual(self.run_gate(tools=["trivy-image"]), 1)
+        by_rule = {f["rule_id"]: f for f in self.result["findings"]}
+        self.assertEqual(by_rule["aws-access-key-id"]["status"], "blocking")
+        self.assertEqual(by_rule["aws-access-key-id"]["line"], 2)
+        self.assertEqual(by_rule["DS002"]["status"], "warning")
+        self.assertNotIn("DS001", by_rule, "passed checks are not findings")
+
+    def test_unfixed_os_cve_is_warning_for_images(self):
+        report = {"Results": [{"Target": "img", "Vulnerabilities": [
+            {"VulnerabilityID": "CVE-1", "PkgName": "zlib", "InstalledVersion": "1", "Severity": "CRITICAL"}]}]}
+        self.write_report("trivy-image", report)
+        self.assertEqual(self.run_gate(tools=["trivy-image"]), 0)
+        self.assertEqual(self.result["counts"]["trivy-image"]["warning"], 1)
+
+
 class TestToolDiscovery(unittest.TestCase):
     def make_tool(self, root, name, env):
         d = root / name

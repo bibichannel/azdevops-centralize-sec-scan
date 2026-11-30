@@ -21,6 +21,13 @@
 #                   the app name, so 50 apps do not all start at the same minute
 #   settings        UPPER_SNAKE_CASE keys, merged over defaults.settings and
 #                   exported as environment variables to every scanner
+#   image           build the app image and scan it (templates/secure-build.yml):
+#                     dockerfile  path relative to the repo root (default Dockerfile)
+#                     context     build context (default .)
+#                     name        local image name (default: app name)
+#                     tools       image scanners (default [trivy-image])
+#                     modes       pipelines that build + scan the image (default [ci, full];
+#                                 add pr to also build the image in Build Validation)
 # =============================================================================
 version: 1
 
@@ -41,6 +48,9 @@ defaults:
 
 apps:
   - name: dev-01
+    image:                             # source scan -> gate -> build image -> image scan -> gate
+      dockerfile: Dockerfile
+      context: .
 
   - name: dev-02
     # repository: payments-api         # if the Azure repo name differs from `name`

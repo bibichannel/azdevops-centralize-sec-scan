@@ -4,6 +4,7 @@
 set -euo pipefail
 # shellcheck source=scripts/common.sh
 source "$SEC_DIR/scripts/common.sh"
+require_env APP_DIR
 require_env SCAN_HISTORY_RANGE
 
 args=(

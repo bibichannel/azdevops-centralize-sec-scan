@@ -6,6 +6,7 @@
 set -euo pipefail
 # shellcheck source=scripts/common.sh
 source "$SEC_DIR/scripts/common.sh"
+require_env APP_DIR
 
 # Trivy only sees dependencies declared in a manifest / lock file. Without one
 # it reports "0 vulnerabilities", which would be a false PASS.

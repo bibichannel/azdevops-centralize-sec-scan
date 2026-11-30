@@ -29,7 +29,7 @@ steps:
     continueOnError: true
     inputs:
       targetPath: $(REPORT_DIR)
-      artifact: security-reports-$(System.JobAttempt)
+      artifact: security-reports-$(System.StageName)-$(System.JobAttempt)
 
   # SARIF for the "Scans" tab (SARIF SAST Scans Tab extension expects a build
   # artifact named CodeAnalysisLogs).

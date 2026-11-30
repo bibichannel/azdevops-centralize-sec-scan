@@ -17,6 +17,9 @@ Bộ tool mặc định:
 | Semgrep | SAST | `ERROR` → **FAIL**, `WARNING` → warning |
 | Trivy | Dependency / SCA | `CRITICAL` → **FAIL**, `HIGH` → warning |
 | Checkov *(tuỳ chọn)* | IaC misconfiguration (SARIF plugin) | chỉ warning (cấu hình được) |
+| Trivy image *(app có `image:`)* | CVE + secret trong container image | `CRITICAL` có bản vá hoặc secret → **FAIL** |
+
+App có khối `image:` chạy flow 3 stage tuần tự: **source scan → Gate 1 → build image (`docker save` artifact) → scan image → Gate 2**. Không cần registry. Xem [docs/image-scanning.md](docs/image-scanning.md).
 
 ## Kiến trúc
 
@@ -56,10 +59,13 @@ sec-01/
 │   └── <app>/security-*.yml       # GENERATED - không sửa tay
 ├── tools/                         # scanner plugins
 │   ├── README.md                  # contract cho plugin
-│   ├── gitleaks/  semgrep/  trivy/  checkov/
+│   ├── gitleaks/  semgrep/  trivy/  checkov/   (TOOL_TARGET=source)
+│   ├── trivy-image/                            (TOOL_TARGET=image)
 │   └── _template/                 # khung để tạo tool mới
 ├── templates/
-│   ├── security-scan.yml          # job template chính
+│   ├── security-scan.yml          # job template: scan source + gate
+│   ├── secure-build.yml           # stages: source scan → build image → image scan
+│   ├── vars/common.yml
 │   └── steps/run-tool.yml, steps/security-gate.yml
 ├── policies/
 │   ├── security-gates.yaml        # ngưỡng chung cho từng tool
@@ -69,6 +75,7 @@ sec-01/
 ├── scripts/
 │   ├── prepare-target.sh          # resolve PR ref / commit range / chống bypass
 │   ├── run-tool.sh                # runner chung cho mọi plugin
+│   ├── checkout-target.sh, build-image.sh, prepare-image-scan.sh   # flow image
 │   ├── security_gate.py           # gate trung tâm
 │   ├── generate_pipelines.py      # registry → pipelines (+ --check)
 │   ├── onboard_azure.py           # tạo pipeline + branch policy bằng az CLI
@@ -79,6 +86,7 @@ sec-01/
 └── docs/
     ├── setup-azure-devops.md      # cấu hình lần đầu
     ├── scaling.md                 # thêm app, thêm tool, vận hành nhiều repo
+    ├── image-scanning.md          # flow build image + scan image
     ├── design-decisions.md        # các quyết định thiết kế (job vs step vs stage, …)
     ├── security-gates.md          # policy, exception, chống bypass
     └── troubleshooting.md
@@ -100,7 +108,7 @@ sec-01/
 pip install -r scripts/requirements.txt
 make generate   # sau khi sửa apps/registry.yaml
 make check      # registry + tools + policies + exceptions + generated files đồng bộ
-make test       # 73 unit/integration tests (giả lập git origin & docker)
+make test       # 89 unit/integration tests (giả lập git origin & docker)
 make lint       # shellcheck
 ```
 

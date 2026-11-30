@@ -93,3 +93,20 @@ Azure DevOps yêu cầu `resources.repositories[].name` và `trigger` của nó 
 Mỗi tool là một folder `tools/<name>/`. Gate đọc `TOOL_FORMAT`, và với `sarif` (chuẩn OASIS mà hầu hết scanner đều hỗ trợ) thì không cần viết thêm code. Parser riêng chỉ được giữ cho Gitleaks, Semgrep và Trivy vì report gốc của chúng chi tiết hơn (package, fixed version, fingerprint ổn định).
 
 Tool chưa có policy thì không được chạy: gate fail closed, và `make check` cũng báo lỗi.
+
+## ADR-4: Flow có build image thì dùng stage (source → build → image)
+
+Ở ADR-1, một lần scan chỉ có **một commit** và **một quyết định**, nên tách job hay stage chỉ thêm overhead và có nguy cơ các tool scan lệch commit.
+
+Flow `source scan → gate → build image → scan image → gate` là bài toán khác:
+- Gồm các **giai đoạn khác nhau**, giai đoạn sau dùng **sản phẩm** của giai đoạn trước (image).
+- Giai đoạn sau **chỉ được chạy khi gate trước pass**.
+- Khi mở rộng sau này, có thể thêm environment, approval và deploy.
+
+Đó đúng là việc stage được thiết kế để làm, nên `templates/secure-build.yml` dùng 3 stage tuần tự. Bên trong mỗi stage vẫn giữ nguyên ADR-1: **một job, nhiều step**.
+
+Tính nhất quán vẫn được giữ qua ranh giới stage:
+- Stage 2 checkout `SCAN_TARGET_SHA`, output variable của Stage 1. Không resolve lại ref.
+- Stage 3 scan chính file `image.tar` do Stage 2 build, nhận qua pipeline artifact.
+
+Chi tiết: [image-scanning.md](image-scanning.md).
