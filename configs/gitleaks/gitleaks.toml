@@ -1,0 +1,23 @@
+# Central Gitleaks configuration - owned by the Security team.
+# The pipeline always passes this file with --config, so a .gitleaks.toml in the
+# application repository is never used.
+#
+# Requires Gitleaks >= 8.25 for the [[allowlists]] syntax.
+title = "sec-01 central gitleaks config"
+
+[extend]
+# Start from the built-in rule set maintained by the Gitleaks project.
+useDefault = true
+
+# --- Organisation-specific rules (example) -----------------------------------
+# [[rules]]
+# id = "acme-internal-api-key"
+# description = "ACME internal API key"
+# regex = '''acme_(?:live|test)_[0-9a-zA-Z]{32}'''
+# keywords = ["acme_live_", "acme_test_"]
+
+# --- Global allowlist (keep it SMALL; prefer policies/exceptions.yaml) --------
+# Paths that can never contain real secrets in any repository.
+# [[allowlists]]
+# description = "Vendored third-party test vectors"
+# paths = ['''(?:^|/)third_party/.*/testdata/''']

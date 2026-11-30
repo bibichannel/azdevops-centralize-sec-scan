@@ -1,0 +1,8 @@
+# Paths excluded from SAST for EVERY application repository (one glob per line).
+# Repo-level .semgrepignore files are ignored by the pipeline; change this file
+# (via PR on sec-01) instead.
+.venv
+venv
+node_modules
+**/site-packages/**
+**/migrations/**

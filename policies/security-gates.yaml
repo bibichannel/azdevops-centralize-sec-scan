@@ -1,0 +1,55 @@
+# =============================================================================
+# Security gate policy - owned by the Security / DevSecOps team.
+# Changes to this file must go through a PR on sec-01 with security approval.
+#
+# Every finding is normalised to one severity scale:
+#   CRITICAL > HIGH > MEDIUM > LOW > INFO > UNKNOWN
+#
+#   gitleaks : every finding                    -> CRITICAL
+#   semgrep  : ERROR -> HIGH, WARNING -> MEDIUM, INFO -> LOW
+#              (CRITICAL/HIGH/MEDIUM/LOW are kept as-is)
+#   trivy    : native severity (CRITICAL/HIGH/MEDIUM/LOW/UNKNOWN)
+#
+#   fail_on : severities that block the pipeline (=> block the PR merge)
+#   warn_on : severities reported as warnings, never blocking
+#   anything else is reported as "info" in the summary/artifact only
+#
+# The gate ALWAYS fails closed: a missing report or a scanner error fails the
+# run, whatever the settings below say.
+# =============================================================================
+version: 1
+
+# enforce = blocking findings fail the run
+# audit   = blocking findings are reported but the run passes (use for rollout)
+enforcement:
+  pr: enforce     # Build Validation on dev-01/main  -> blocks the merge
+  ci: enforce     # push to dev / merge to main      -> red pipeline + notification
+  full: enforce   # scheduled full-history scan
+
+tools:
+  gitleaks:
+    enabled: true
+    fail_on: [CRITICAL]
+
+  semgrep:
+    enabled: true
+    fail_on: [CRITICAL, HIGH]   # HIGH == Semgrep "ERROR"
+    warn_on: [MEDIUM]           # MEDIUM == Semgrep "WARNING"
+
+  trivy:
+    enabled: true
+    fail_on: [CRITICAL]
+    warn_on: [HIGH]
+    # true = a CRITICAL vulnerability with no fixed version yet is a warning
+    # instead of blocking (the developer cannot fix it by upgrading).
+    unfixed_is_warning: false
+
+exceptions:
+  # An exception can never be valid for longer than this many days from today.
+  max_validity_days: 90
+  # Tools whose exceptions must target one exact finding (fingerprint), never a
+  # whole rule. A rule-wide gitleaks exception would hide every secret of a type.
+  require_fingerprint_for: [gitleaks]
+
+# Max findings shown as pipeline annotations / summary rows.
+max_annotations: 50

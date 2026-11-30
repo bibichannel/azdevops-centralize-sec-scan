@@ -1,0 +1,2 @@
+# Attempt to disable SAST from the application repo - must be ignored by sec-01.
+*

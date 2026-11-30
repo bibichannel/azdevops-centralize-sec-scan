@@ -1,0 +1,12 @@
+# Central Trivy configuration - owned by the Security team.
+# Trivy reports every severity; blocking thresholds are decided by the security
+# gate (policies/security-gates.yaml), not here.
+scan:
+  scanners:
+    - vuln
+  skip-dirs:
+    - "**/.venv"
+    - "**/venv"
+    - "**/node_modules"
+vulnerability:
+  ignore-unfixed: false

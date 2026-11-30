@@ -1,0 +1,38 @@
+# Organisation-specific Semgrep rules, added on top of the registry rulesets
+# (template parameter `semgrepRulesets`, default: p/python).
+# Severity: ERROR -> HIGH (blocking), WARNING -> MEDIUM (warning), INFO -> LOW.
+# Test changes with:  semgrep --test configs/semgrep/rules
+rules:
+  - id: sec01.python.eval-exec-on-dynamic-input
+    languages: [python]
+    severity: ERROR
+    message: >-
+      eval()/exec() on a non-literal value allows arbitrary code execution.
+      Use ast.literal_eval() for data, or a dispatch table for behaviour.
+    patterns:
+      - pattern-either:
+          - pattern: eval($X, ...)
+          - pattern: exec($X, ...)
+      - pattern-not: eval("...", ...)
+      - pattern-not: exec("...", ...)
+    metadata:
+      category: security
+      cwe: "CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code"
+      owner: security-team
+
+  - id: sec01.python.requests-without-timeout
+    languages: [python]
+    severity: WARNING
+    message: >-
+      HTTP call without a timeout can hang a worker forever (resource exhaustion).
+      Pass timeout=..., e.g. requests.get(url, timeout=10).
+    patterns:
+      - pattern: requests.$METHOD(...)
+      - pattern-not: requests.$METHOD(..., timeout=$T, ...)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(get|post|put|patch|delete|head|options|request)$
+    metadata:
+      category: security
+      cwe: "CWE-400: Uncontrolled Resource Consumption"
+      owner: security-team

@@ -1,0 +1,91 @@
+# -----------------------------------------------------------------------------
+# Main security scan template (jobs). Used via `extends` by the pipelines in
+# /pipelines. Contract: the calling pipeline MUST declare the application
+# repository as a repository resource with alias `app`.
+# -----------------------------------------------------------------------------
+parameters:
+  - name: mode
+    type: string
+    values: [pr, ci, full]
+  - name: defaultBranch
+    displayName: Default (protected) branch of the application repo
+    type: string
+    default: main
+  - name: pool
+    type: object
+    default:
+      vmImage: ubuntu-latest
+  - name: semgrepRulesets
+    displayName: Semgrep registry rulesets (in addition to configs/semgrep/rules)
+    type: object
+    default: [p/python]
+  - name: semgrepDiffAware
+    displayName: PR / feature-branch SAST reports only newly introduced findings
+    type: boolean
+    default: true
+  - name: allowInlineSuppressions
+    displayName: Honour `gitleaks:allow` / `nosemgrep` comments in application code
+    type: boolean
+    default: false
+  - name: trivyRequireManifest
+    displayName: Fail when no Python dependency manifest is found
+    type: boolean
+    default: true
+  - name: timeoutInMinutes
+    type: number
+    default: 30
+
+jobs:
+  - job: security_scan
+    displayName: Security scan (${{ parameters.mode }})
+    pool: ${{ parameters.pool }}
+    timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
+    variables:
+      - template: tool-versions.yml
+      - name: SEC_DIR
+        value: $(Build.SourcesDirectory)/sec
+      - name: APP_DIR
+        value: $(Build.SourcesDirectory)/app
+      - name: REPORT_DIR
+        value: $(Build.ArtifactStagingDirectory)/security-reports
+      - name: SCAN_MODE
+        value: ${{ parameters.mode }}
+      - name: ALLOW_INLINE_SUPPRESSIONS
+        value: ${{ lower(parameters.allowInlineSuppressions) }}
+    steps:
+      - checkout: self
+        path: s/sec
+        fetchDepth: 1
+        clean: true
+
+      - checkout: app
+        path: s/app
+        fetchDepth: 0            # history is needed for secret ranges + diff-aware SAST
+        persistCredentials: true # prepare-target.sh fetches the PR merge ref
+        clean: true
+
+      - bash: '"$(SEC_DIR)/scripts/prepare-target.sh"'
+        displayName: Resolve scan target
+        env:
+          DEFAULT_BRANCH: ${{ parameters.defaultBranch }}
+          SEMGREP_DIFF_AWARE: ${{ lower(parameters.semgrepDiffAware) }}
+          BUILD_REASON: $(Build.Reason)
+          PR_ID: $(System.PullRequest.PullRequestId)
+          PR_SOURCE_BRANCH: $(System.PullRequest.SourceBranch)
+          PR_TARGET_BRANCH: $(System.PullRequest.TargetBranch)
+          PR_SOURCE_REPO_URI: $(System.PullRequest.SourceRepositoryURI)
+          APP_REF: $(resources.repositories.app.ref)
+          APP_VERSION: $(resources.repositories.app.version)
+          APP_NAME: $(resources.repositories.app.name)
+
+      - template: gitleaks.yml
+
+      - template: semgrep.yml
+        parameters:
+          rulesets: ${{ parameters.semgrepRulesets }}
+
+      - template: trivy.yml
+        parameters:
+          requireManifest: ${{ parameters.trivyRequireManifest }}
+
+      - template: security-gate.yml

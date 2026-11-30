@@ -1,0 +1,52 @@
+# =============================================================================
+# Approved, time-boxed security exceptions - owned by the Security team.
+#
+# This is the ONLY place a finding can be suppressed. Inline suppressions
+# (`gitleaks:allow`, `nosemgrep`) and repo-level ignore files (.gitleaksignore,
+# .semgrepignore, .trivyignore) in application repositories are ignored by the
+# pipeline.
+#
+# Required fields : tool, reason, approved_by, expires (YYYY-MM-DD)
+#                   + id (rule ID / CVE) and/or fingerprint
+# Optional filters: path (glob), package (trivy), repos (list of repo names)
+# Recommended     : ticket
+#
+# Rules enforced by the gate (see policies/security-gates.yaml):
+#   * expires must be at most `max_validity_days` from today
+#   * gitleaks exceptions must use `fingerprint` (one exact finding)
+#   * expired entries stop applying automatically and are listed in the summary
+#
+# Fingerprint formats (copy them from gate-result.json in the
+# `security-reports` pipeline artifact):
+#   gitleaks : "<commit>:<file>:<rule>:<line>"   or   "<file>:<rule>:<line>"
+#   semgrep  : "<rule>:<path>:<line>"
+#   trivy    : "<CVE>:<package>:<installed-version>:<target>"
+# =============================================================================
+exceptions: []
+
+# --- Examples (keep commented) ----------------------------------------------
+# - tool: trivy
+#   id: CVE-2020-14343
+#   package: PyYAML
+#   repos: [dev-01]
+#   reason: "yaml.load is never called with untrusted input; upgrade planned in SEC-123"
+#   ticket: SEC-123
+#   approved_by: "security-team"
+#   expires: 2027-01-31
+#
+# - tool: semgrep
+#   id: python.lang.security.audit.subprocess-shell-true.subprocess-shell-true
+#   path: "scripts/maintenance/*.py"
+#   repos: [dev-01]
+#   reason: "Internal admin script, arguments are constants"
+#   ticket: SEC-124
+#   approved_by: "security-team"
+#   expires: 2027-01-31
+#
+# - tool: gitleaks
+#   fingerprint: "tests/fixtures/fake_keys.py:generic-api-key:12"
+#   repos: [dev-01]
+#   reason: "Fake test token, verified not to be a real credential"
+#   ticket: SEC-125
+#   approved_by: "security-team"
+#   expires: 2027-01-31

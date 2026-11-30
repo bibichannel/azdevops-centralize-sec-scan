@@ -1,0 +1,3 @@
+# Intentionally empty.
+# Accepted vulnerabilities are managed as time-boxed exceptions in
+# policies/exceptions.yaml so that they expire and are visible in the gate summary.

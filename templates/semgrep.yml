@@ -1,0 +1,13 @@
+# SAST (Semgrep). Runs even if a previous scanner failed, so developers see all
+# problems in one run.
+parameters:
+  - name: rulesets
+    type: object
+    default: [p/python]
+
+steps:
+  - bash: '"$(SEC_DIR)/scripts/run-semgrep.sh"'
+    displayName: 'Scan: Semgrep (SAST)'
+    condition: and(succeededOrFailed(), eq(variables['SCAN_PREPARED'], 'true'))
+    env:
+      SEMGREP_RULESETS: ${{ join(' ', parameters.rulesets) }}
