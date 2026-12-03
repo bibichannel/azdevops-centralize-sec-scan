@@ -21,8 +21,8 @@ apps:
 **Bước 2 — Sinh pipeline và kiểm tra:**
 
 ```bash
-make generate   # tạo apps/dev-05/security-{pr,ci,full}.yml
-make check
+python tasks.py generate   # tạo apps/dev-05/security-{pr,ci,full}.yml
+python tasks.py check
 ```
 
 **Bước 3 — (Tuỳ chọn) Rollout mềm:** tạo `policies/repos/dev-05.yaml` với `enforcement: {pr: audit, ci: audit}` để team có 1–2 tuần dọn backlog trước khi bị chặn merge.
@@ -51,7 +51,7 @@ Xem [setup-azure-devops.md](setup-azure-devops.md) mục 4–5.
 ### Bỏ một app
 
 1. Xoá entry trong registry.
-2. Xoá `apps/<app>/`, `policies/repos/<app>.yaml` và `policies/exceptions/<app>.yaml`. Nếu còn sót, `make check` sẽ báo file mồ côi.
+2. Xoá `apps/<app>/`, `policies/repos/<app>.yaml` và `policies/exceptions/<app>.yaml`. Nếu còn sót, `python tasks.py check` sẽ báo file mồ côi.
 3. Trên Azure: xoá 3 pipeline và branch policy.
 
 ### Vì sao mỗi app có 3 file pipeline riêng?
@@ -105,7 +105,7 @@ Xem contract đầy đủ trong [tools/README.md](../tools/README.md). Tóm tắ
 1. `cp -r tools/_template tools/<tool>`, rồi điền `tool.env` (image đã pin, `TOOL_FORMAT=sarif`, các file suppress) và `run.sh`.
 2. Thêm `tools.<tool>` (`fail_on` / `warn_on`) vào `policies/security-gates.yaml`.
 3. Bật tool cho app qua `extra_tools: [<tool>]`, hoặc thêm vào `defaults.tools` để áp dụng cho tất cả.
-4. Chạy `make generate && make check && make test` → tạo PR.
+4. Chạy `python tasks.py generate && python tasks.py check && python tasks.py test` → tạo PR.
 
 Nếu tool xuất **SARIF**, gate tự hiểu mà **không cần viết thêm code**. Chỉ khi tool không có SARIF mới cần viết parser riêng trong `scripts/security_gate.py` (thêm vào `PARSERS` và `FORMATS`).
 

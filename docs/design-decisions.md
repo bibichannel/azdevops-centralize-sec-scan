@@ -92,7 +92,7 @@ Azure DevOps yêu cầu `resources.repositories[].name` và `trigger` của nó 
 
 Mỗi tool là một folder `tools/<name>/`. Gate đọc `TOOL_FORMAT`, và với `sarif` (chuẩn OASIS mà hầu hết scanner đều hỗ trợ) thì không cần viết thêm code. Parser riêng chỉ được giữ cho Gitleaks, Semgrep và Trivy vì report gốc của chúng chi tiết hơn (package, fixed version, fingerprint ổn định).
 
-Tool chưa có policy thì không được chạy: gate fail closed, và `make check` cũng báo lỗi.
+Tool chưa có policy thì không được chạy: gate fail closed, và `python tasks.py check` cũng báo lỗi.
 
 ## ADR-4: Flow có build image thì dùng stage (source → build → image)
 

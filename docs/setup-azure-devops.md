@@ -16,8 +16,8 @@ Default branch của sec-01 **phải là `main`**. Khi một pipeline được t
 Sửa `apps/registry.yaml`: đặt `defaults.project` và danh sách `apps`, rồi chạy:
 
 ```bash
-make generate   # sinh apps/<app>/security-{pr,ci,full}.yml
-make check
+python tasks.py generate   # sinh apps/<app>/security-{pr,ci,full}.yml
+python tasks.py check
 ```
 
 Commit cả các file được sinh ra. Không sửa tay các file trong `apps/<app>/`: mọi thay đổi phải đi qua `registry.yaml`.
@@ -41,7 +41,7 @@ Script tạo 3 pipeline và Build Validation policy (bao gồm cả bước 5 b�
 | `sec-<app>-ci` | `/apps/<app>/security-ci.yml` |
 | `sec-<app>-full` | `/apps/<app>/security-full.yml` |
 
-Ngoài ra tạo một lần duy nhất `sec-01-selftest` từ `/pipelines/selftest.yml`. Nên đặt pipeline của mỗi app vào folder `\security\<app>`. Với mỗi pipeline, chọn **Save** (không chọn Run).
+Ngoài ra tạo một lần duy nhất `sec-01-selftest` từ `/pipelines/selftest.yml`, và nếu máy bạn không có Python thì tạo thêm `sec-01-generate` từ `/pipelines/generate.yml` (xem [windows.md](windows.md)). Nên đặt pipeline của mỗi app vào folder `\security\<app>`. Với mỗi pipeline, chọn **Save** (không chọn Run).
 
 ## 4. Quyền truy cập repo của app
 
@@ -112,7 +112,7 @@ extends:
 ## 9. Thêm repo ứng dụng khác (dev-02, …)
 
 Xem [scaling.md](scaling.md). Tóm tắt:
-1. Thêm entry vào `apps/registry.yaml`, chạy `make generate`, tạo PR vào sec-01.
+1. Thêm entry vào `apps/registry.yaml`, chạy `python tasks.py generate`, tạo PR vào sec-01.
 2. Chạy `scripts/onboard_azure.py --app <app>`.
 3. Cấp quyền repo và bấm Permit (mục 4).
 

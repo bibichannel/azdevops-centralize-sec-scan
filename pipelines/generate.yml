@@ -1,0 +1,57 @@
+# =============================================================================
+# sec-01 / Generate pipelines on Azure (for machines without Python).
+#
+# Run it MANUALLY on the branch where you edited apps/registry.yaml:
+#   Pipelines -> sec-01-generate -> Run pipeline -> choose the branch.
+# It validates everything and publishes the artifact "generated-apps":
+#   apps/                    the regenerated per-app pipeline files
+#   generated.patch          the same change as a git patch (git apply generated.patch)
+# Download it, copy apps/ into your working copy (or apply the patch), commit, push.
+# Nothing is pushed by this pipeline (the build service needs no write access).
+# =============================================================================
+name: sec-generate-$(Date:yyyyMMdd)$(Rev:.r)
+
+trigger: none
+pr: none
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - checkout: self
+    fetchDepth: 1
+
+  - task: UsePythonVersion@0
+    inputs:
+      versionSpec: '3.12'
+
+  - bash: python -m pip install --disable-pip-version-check --quiet -r scripts/requirements.txt
+    displayName: Install dependencies
+
+  - bash: python tasks.py generate
+    displayName: Generate apps/<app>/security-*.yml
+
+  - bash: |
+      set -euo pipefail
+      out="$(Build.ArtifactStagingDirectory)/generated-apps"
+      mkdir -p "$out"
+      cp -r apps "$out/apps"
+      git add --intent-to-add apps
+      git diff -- apps > "$out/generated.patch"
+      if [[ -s "$out/generated.patch" ]]; then
+        echo "##vso[task.logissue type=warning]Generated files changed - download the 'generated-apps' artifact and commit apps/"
+        git diff --stat -- apps
+      else
+        echo "Generated files are already up to date - nothing to commit."
+      fi
+    displayName: Show changes
+
+  - bash: python tasks.py check
+    displayName: Validate (registry, tools, policies, exceptions)
+
+  - task: PublishPipelineArtifact@1
+    displayName: Publish generated files
+    condition: succeededOrFailed()
+    inputs:
+      targetPath: $(Build.ArtifactStagingDirectory)/generated-apps
+      artifact: generated-apps

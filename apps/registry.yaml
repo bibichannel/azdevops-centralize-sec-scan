@@ -2,8 +2,8 @@
 # Application registry - the single source of truth for which repositories are
 # scanned and how. Owned by the Security team (changes via PR on sec-01).
 #
-# After editing:   make generate   (writes apps/<name>/security-{pr,ci,full}.yml)
-#                  make check      (validates registry, tools, policy, sync)
+# After editing:   python tasks.py generate   (writes apps/<name>/security-{pr,ci,full}.yml)
+#                  python tasks.py check      (validates registry, tools, policy, sync)
 # Then onboard the new app in Azure DevOps: scripts/onboard_azure.py (or manually,
 # docs/setup-azure-devops.md).
 #

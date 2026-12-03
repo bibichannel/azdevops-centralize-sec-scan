@@ -37,7 +37,7 @@ apps:
       # modes: [ci, full]      # pipeline nào build + scan image (mặc định)
 ```
 
-Sau đó chạy `make generate && make check`. Các pipeline `sec-dev-01-ci` và `sec-dev-01-full` sẽ chuyển sang dùng `templates/secure-build.yml` (3 stage). Pipeline PR vẫn chỉ scan source, trừ khi bạn thêm `pr` vào `modes`.
+Sau đó chạy `python tasks.py generate && python tasks.py check`. Các pipeline `sec-dev-01-ci` và `sec-dev-01-full` sẽ chuyển sang dùng `templates/secure-build.yml` (3 stage). Pipeline PR vẫn chỉ scan source, trừ khi bạn thêm `pr` vào `modes`.
 
 Không cần tạo lại pipeline trên Azure DevOps, vì đường dẫn file YAML không đổi.
 

@@ -25,7 +25,7 @@ Build Validation của repo X đang trỏ nhầm vào pipeline của repo Y. Hã
 - Nếu dev-01 ở project khác, tắt *Limit job authorization scope*.
 
 ### Push lên dev khi đang có PR mở → chạy 2 lần
-Đây là hành vi đúng: `sec-<app>-ci` chạy cho push, `sec-<app>-pr` chạy cho PR. Nếu chỉ muốn scan ở PR, bỏ nhánh đó khỏi `ci_branches` của app trong `apps/registry.yaml` rồi chạy `make generate`.
+Đây là hành vi đúng: `sec-<app>-ci` chạy cho push, `sec-<app>-pr` chạy cho PR. Nếu chỉ muốn scan ở PR, bỏ nhánh đó khỏi `ci_branches` của app trong `apps/registry.yaml` rồi chạy `python tasks.py generate`.
 
 ### Gate `ERROR - scan incomplete, failing closed`
 Một scanner bị lỗi. Xem log của step tương ứng. Các nguyên nhân hay gặp:
@@ -43,7 +43,7 @@ dev-01 chưa có `requirements.txt`, `poetry.lock`, `Pipfile.lock`, `uv.lock` ho
 Cài Python 3.12 vào tool cache của agent, hoặc thay task này bằng một image Docker có Python.
 
 ### `tool 'x' has no policy` / `unknown tool`
-Tool được bật cho app nhưng chưa có `tools.<x>` trong `policies/security-gates.yaml`, hoặc chưa có folder `tools/<x>/`. Chạy `make check` để xem lỗi đầy đủ.
+Tool được bật cho app nhưng chưa có `tools.<x>` trong `policies/security-gates.yaml`, hoặc chưa có folder `tools/<x>/`. Chạy `python tasks.py check` để xem lỗi đầy đủ.
 
 ### `generated pipelines are out of date` trong selftest
-Ai đó đã sửa `apps/registry.yaml` mà chưa chạy `make generate`, hoặc đã sửa tay file trong `apps/<app>/`. Chạy `make generate` rồi commit lại.
+Ai đó đã sửa `apps/registry.yaml` mà chưa chạy `python tasks.py generate`, hoặc đã sửa tay file trong `apps/<app>/`. Chạy `python tasks.py generate` rồi commit lại.

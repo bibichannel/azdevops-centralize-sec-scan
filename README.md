@@ -6,7 +6,7 @@ Repo được thiết kế để mở rộng theo hai chiều:
 
 | Muốn… | Làm gì | Chi tiết |
 |---|---|---|
-| Thêm một app repo | Thêm 1 entry vào `apps/registry.yaml` → `make generate` → onboard | [docs/scaling.md](docs/scaling.md#1-thêm-một-app-repo) |
+| Thêm một app repo | Thêm 1 entry vào `apps/registry.yaml` → `python tasks.py generate` → onboard | [docs/scaling.md](docs/scaling.md#1-thêm-một-app-repo) |
 | Thêm một security tool | Thêm folder `tools/<tên>/` (`tool.env` + `run.sh`) và ngưỡng trong policy | [tools/README.md](tools/README.md) |
 
 Bộ tool mặc định:
@@ -24,7 +24,7 @@ App có khối `image:` chạy flow 3 stage tuần tự: **source scan → Gate 
 ## Kiến trúc
 
 ```
- apps/registry.yaml ──make generate──► apps/<app>/security-{pr,ci,full}.yml   (3 pipeline mỏng / app)
+ apps/registry.yaml ──python tasks.py generate──► apps/<app>/security-{pr,ci,full}.yml   (3 pipeline mỏng / app)
                                                 │ extends
                                                 ▼
                                   templates/security-scan.yml   (1 job, N steps)
@@ -81,12 +81,15 @@ sec-01/
 │   ├── onboard_azure.py           # tạo pipeline + branch policy bằng az CLI
 │   └── common.sh, requirements.txt
 ├── pipelines/selftest.yml         # CI cho chính sec-01
+├── pipelines/generate.yml         # chạy generator trên Azure (máy không có Python)
+├── tasks.py                       # thay cho make: generate / check / test / lint
 ├── tests/                         # unit + integration tests (không cần Docker / mạng)
 ├── examples/dev-01-smoke/         # code "cố tình có lỗi" để test gate
 └── docs/
     ├── setup-azure-devops.md      # cấu hình lần đầu
     ├── scaling.md                 # thêm app, thêm tool, vận hành nhiều repo
     ├── image-scanning.md          # flow build image + scan image
+    ├── windows.md                 # làm việc trên Windows, không có make/Python
     ├── design-decisions.md        # các quyết định thiết kế (job vs step vs stage, …)
     ├── security-gates.md          # policy, exception, chống bypass
     └── troubleshooting.md
@@ -94,7 +97,7 @@ sec-01/
 
 ## Bắt đầu nhanh
 
-1. Sửa `defaults.project` (và danh sách `apps`) trong `apps/registry.yaml`, rồi chạy `make generate && make check`.
+1. Sửa `defaults.project` (và danh sách `apps`) trong `apps/registry.yaml`, rồi chạy `python tasks.py generate && python tasks.py check`.
 2. Push lên Azure Repos với tên `sec-01`, default branch là `main`.
 3. Onboard từng app:
    - Tự động: `python3 scripts/onboard_azure.py --org https://dev.azure.com/<org> --sec-project <project> --app dev-01 [--apply]`
@@ -104,13 +107,16 @@ sec-01/
 
 ## Phát triển sec-01
 
+Không cần `make`. Mọi tác vụ chạy bằng Python ≥ 3.10 và PyYAML (`pip install -r scripts/requirements.txt`). Trên Windows, thay `python` bằng `py`. Hướng dẫn chi tiết trong [docs/windows.md](docs/windows.md).
+
 ```bash
-pip install -r scripts/requirements.txt
-make generate   # sau khi sửa apps/registry.yaml
-make check      # registry + tools + policies + exceptions + generated files đồng bộ
-make test       # 89 unit/integration tests (giả lập git origin & docker)
-make lint       # shellcheck
+python tasks.py generate   # sau khi sửa apps/registry.yaml
+python tasks.py check      # registry + tools + policies + exceptions + generated files đồng bộ
+python tasks.py test       # unit/integration tests (test bash tự skip trên Windows)
+python tasks.py lint       # shellcheck (skip nếu chưa cài)
 ```
+
+Không cài được Python? Chạy pipeline `pipelines/generate.yml` trên Azure rồi tải file đã sinh về (xem [docs/windows.md](docs/windows.md#cách-2-không-cài-được-python-chạy-generator-trên-azure)).
 
 ## Nguyên tắc thiết kế
 
@@ -118,5 +124,5 @@ make lint       # shellcheck
 - **Scan đúng thứ sẽ được merge:** pipeline PR luôn checkout `refs/pull/<id>/merge` và kiểm tra PR thuộc đúng repo.
 - **Không có đường bypass từ repo ứng dụng:** các file ignore/config của tool (khai báo trong `TOOL_SUPPRESSION_FILES`) bị bỏ qua, và comment `gitleaks:allow` / `nosemgrep` không có tác dụng. Exception chỉ khai báo được trong sec-01, phải có người duyệt và có hạn tối đa 90 ngày.
 - **Không chặn vì nợ cũ:** PR chỉ bị chặn vì secret trong commit mới và lỗi SAST mới. Riêng dependency luôn đánh giá theo trạng thái hiện tại.
-- **Cấu hình là code, có validate:** `make check` chạy trong `selftest`, nên registry, policy hay exception sai đều không merge được vào sec-01.
+- **Cấu hình là code, có validate:** `python tasks.py check` chạy trong `selftest`, nên registry, policy hay exception sai đều không merge được vào sec-01.
 - **Pin version tool:** mỗi `tools/<tool>/tool.env` pin image. Gate từ chối `:latest` và image không có tag.

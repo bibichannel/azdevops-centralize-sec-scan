@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the per-app Azure Pipelines from apps/registry.yaml.
 
-    python3 scripts/generate_pipelines.py            # write apps/<name>/security-{pr,ci,full}.yml
+    python tasks.py generate   (or: python3 scripts/generate_pipelines.py)   # write apps/<name>/security-{pr,ci,full}.yml
     python3 scripts/generate_pipelines.py --check    # validate everything, fail if files are out of sync
     python3 scripts/generate_pipelines.py --describe dev-02   # JSON used by onboard_azure.py
 
@@ -408,7 +408,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print(json.dumps({
             **app.__dict__,
-            "pipelines": {m: {"name": app.pipeline_name(m), "yaml": str(app.pipeline_file(m))} for m in MODES},
+            "pipelines": {m: {"name": app.pipeline_name(m), "yaml": app.pipeline_file(m).as_posix()} for m in MODES},
         }, indent=2))
         return 0
 
@@ -417,11 +417,11 @@ def main(argv: list[str] | None = None) -> int:
     orphans = find_orphans(apps)
 
     if args.check:
-        stale = [str(p) for p, content in files.items()
+        stale = [p.as_posix() for p, content in files.items()
                  if not (ROOT / p).exists() or (ROOT / p).read_text(encoding="utf-8") != content]
         if stale:
-            errors.append("generated pipelines are out of date, run `make generate`: " + ", ".join(stale))
-        errors += [f"{p}: orphan generated pipeline (app removed from the registry) - delete it" for p in orphans]
+            errors.append("generated pipelines are out of date, run `python tasks.py generate`: " + ", ".join(stale))
+        errors += [f"{p.as_posix()}: orphan generated pipeline (app removed from the registry) - delete it" for p in orphans]
         if errors:
             print("Check FAILED:", file=sys.stderr)
             for e in errors:
@@ -441,11 +441,13 @@ def main(argv: list[str] | None = None) -> int:
         if target.exists() and target.read_text(encoding="utf-8") == content:
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+        # Always LF, also on Windows: the files are consumed by Linux agents.
+        with target.open("w", encoding="utf-8", newline="\n") as fh:
+            fh.write(content)
         changed += 1
-        print(f"wrote {rel}")
+        print(f"wrote {rel.as_posix()}")
     for p in orphans:
-        print(f"WARNING: {p} belongs to an app that is no longer in the registry - delete it", file=sys.stderr)
+        print(f"WARNING: {p.as_posix()} belongs to an app that is no longer in the registry - delete it", file=sys.stderr)
     print(f"{len(apps)} app(s), {changed} file(s) updated.")
     return 0
 

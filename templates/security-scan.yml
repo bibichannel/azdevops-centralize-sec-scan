@@ -57,7 +57,7 @@ jobs:
         persistCredentials: true # prepare-target.sh fetches the PR merge ref
         clean: true
 
-      - bash: '"$(SEC_DIR)/scripts/prepare-target.sh"'
+      - bash: 'bash "$(SEC_DIR)/scripts/prepare-target.sh"'
         name: prepare            # exposes prepare.SCAN_TARGET_SHA to later stages
         displayName: Resolve scan target
         env:

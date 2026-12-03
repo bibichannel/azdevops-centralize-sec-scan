@@ -1,0 +1,10 @@
+# Everything in this repo runs on Linux agents: keep LF line endings even when
+# files are edited / committed on Windows (CRLF breaks bash: "$'\r': command not found").
+* text=auto eol=lf
+*.sh  text eol=lf
+*.py  text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.env text eol=lf
+.trivyignore text eol=lf
+Dockerfile text eol=lf

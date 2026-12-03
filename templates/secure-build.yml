@@ -93,12 +93,12 @@ stages:
             persistCredentials: true
             clean: true
 
-          - bash: '"$(SEC_DIR)/scripts/checkout-target.sh"'
+          - bash: 'bash "$(SEC_DIR)/scripts/checkout-target.sh"'
             displayName: Check out the scanned commit
             env:
               PR_ID: $(System.PullRequest.PullRequestId)
 
-          - bash: '"$(SEC_DIR)/scripts/build-image.sh"'
+          - bash: 'bash "$(SEC_DIR)/scripts/build-image.sh"'
             name: build
             displayName: docker build + docker save
 
@@ -137,7 +137,7 @@ stages:
             displayName: Download image artifact
             artifact: image-${{ parameters.app.name }}
 
-          - bash: '"$(SEC_DIR)/scripts/prepare-image-scan.sh"'
+          - bash: 'bash "$(SEC_DIR)/scripts/prepare-image-scan.sh"'
             name: prepare
             displayName: Prepare image scan
 

@@ -23,11 +23,11 @@ steps:
   - bash: python -m pip install --disable-pip-version-check --quiet -r scripts/requirements.txt
     displayName: Install dependencies
 
-  - bash: python scripts/generate_pipelines.py --check
+  - bash: python tasks.py check
     displayName: Registry, tools, policies and generated pipelines
 
-  - bash: shellcheck -x scripts/*.sh tools/*/run.sh
+  - bash: python tasks.py lint
     displayName: ShellCheck
 
-  - bash: python -m unittest discover -s tests -v
-    displayName: Unit and integration tests
+  - bash: python tasks.py test
+    displayName: Unit and integration tests (incl. bash tests skipped on Windows)

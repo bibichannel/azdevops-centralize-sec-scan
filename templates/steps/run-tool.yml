@@ -4,6 +4,6 @@ parameters:
     type: string
 
 steps:
-  - bash: '"$(SEC_DIR)/scripts/run-tool.sh" "${{ parameters.tool }}"'
+  - bash: 'bash "$(SEC_DIR)/scripts/run-tool.sh" "${{ parameters.tool }}"'
     displayName: 'Scan: ${{ parameters.tool }}'
     condition: and(succeededOrFailed(), eq(variables['SCAN_PREPARED'], 'true'))

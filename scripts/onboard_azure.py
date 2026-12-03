@@ -2,9 +2,9 @@
 """Onboard an app from apps/registry.yaml into Azure DevOps with the Azure CLI.
 
     # 1. preview (default): prints the az commands, changes nothing
-    python3 scripts/onboard_azure.py --org https://dev.azure.com/acme --sec-project Security --app dev-02
+    python scripts/onboard_azure.py --org https://dev.azure.com/acme --sec-project Security --app dev-02
     # 2. apply
-    python3 scripts/onboard_azure.py --org https://dev.azure.com/acme --sec-project Security --app dev-02 --apply
+    python scripts/onboard_azure.py --org https://dev.azure.com/acme --sec-project Security --app dev-02 --apply
 
 What it does (idempotent - existing pipelines / policies are reused):
   1. creates the 3 pipelines sec-<app>-{pr,ci,full} from apps/<app>/*.yml of the
@@ -28,12 +28,15 @@ from __future__ import annotations
 import argparse
 import json
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODES = ("pr", "ci", "full")
+# On Windows the Azure CLI is az.cmd, which subprocess only finds by full path.
+AZ = shutil.which("az") or "az"
 
 
 class Runner:
@@ -42,10 +45,10 @@ class Runner:
         self.org = org
 
     def az(self, *args: str, query: str | None = None, placeholder: str = "<value>") -> str:
-        cmd = ["az", *args, "--organization", self.org, "--output", "tsv" if query else "none"]
+        cmd = [AZ, *args, "--organization", self.org, "--output", "tsv" if query else "none"]
         if query:
             cmd += ["--query", query]
-        print("$ " + " ".join(shlex.quote(c) for c in cmd))
+        print("$ az " + " ".join(shlex.quote(c) for c in cmd[1:]))
         if not self.apply:
             return placeholder
         proc = subprocess.run(cmd, capture_output=True, text=True)
@@ -55,10 +58,10 @@ class Runner:
 
     def az_read(self, *args: str, query: str) -> str:
         """Read-only lookups are executed even in preview mode when possible."""
-        cmd = ["az", *args, "--organization", self.org, "--output", "tsv", "--query", query]
+        cmd = [AZ, *args, "--organization", self.org, "--output", "tsv", "--query", query]
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True)
-        except FileNotFoundError:
+        except OSError:
             return ""
         return proc.stdout.strip() if proc.returncode == 0 else ""
 

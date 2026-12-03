@@ -10,9 +10,15 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+# These tests drive the real bash scripts against a local git origin; they need
+# a POSIX shell. On Windows they are skipped locally and run in the selftest
+# pipeline (Linux agent).
+SHELL_TESTS = sys.platform != "win32" and shutil.which("bash") and shutil.which("git")
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
@@ -30,6 +36,7 @@ def git(cwd, *args):
     return subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True, text=True).stdout.strip()
 
 
+@unittest.skipUnless(SHELL_TESTS, "needs bash + git (runs in the selftest pipeline)")
 class ScriptTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

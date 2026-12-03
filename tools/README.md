@@ -57,7 +57,7 @@ Các result bị tool tự đánh dấu suppressed (ví dụ do inline comment) 
        fail_on: [CRITICAL, HIGH]
        warn_on: [MEDIUM]
    ```
-   Một tool chưa có policy thì **không được phép chạy**: gate báo lỗi, và lệnh `make check` cũng fail.
+   Một tool chưa có policy thì **không được phép chạy**: gate báo lỗi, và lệnh `python tasks.py check` cũng fail.
 3. Bật tool cho các app cần dùng trong `apps/registry.yaml`, qua `extra_tools: [hadolint]` hoặc thêm vào `defaults.tools` để áp dụng cho mọi app.
-4. Chạy `make generate && make check && make test`, rồi tạo PR vào sec-01.
+4. Chạy `python tasks.py generate && python tasks.py check && python tasks.py test`, rồi tạo PR vào sec-01.
 5. Nếu muốn rollout an toàn, đặt `enforcement` của app đó sang `audit` trong `policies/repos/<app>.yaml` khoảng 1–2 tuần.
