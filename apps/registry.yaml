@@ -10,7 +10,9 @@
 # Per-app keys (all optional except name; defaults come from `defaults`):
 #   name            id used for file names, policy overrides and exceptions
 #   repository      Azure Repos name (default: name)
-#   project         Azure DevOps project of the repository
+#   project         Azure DevOps project of the repository (may differ from sec-01's
+#                   project: the app's pipelines are then created in THAT project,
+#                   see docs/setup-azure-devops.md section 10)
 #   default_branch  protected branch, target of PRs
 #   ci_branches     branches whose pushes trigger the CI scan
 #   tools           replaces the default tool list

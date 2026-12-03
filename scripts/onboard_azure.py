@@ -8,9 +8,14 @@
 
 What it does (idempotent - existing pipelines / policies are reused):
   1. creates the 3 pipelines sec-<app>-{pr,ci,full} from apps/<app>/*.yml of the
-     sec-01 repo, in folder \\security\\<app>
+     sec-01 repo, in folder \\security\\<app> of the APP'S project
   2. adds the Build Validation policy (Required, automatic, expires when the
      target branch is updated) on the app's default branch -> security-pr
+
+Why the app's project: a Build Validation policy can only reference a pipeline
+of the same project as the repository. When the app lives in another project
+than sec-01, the pipelines are created there and read their YAML from sec-01
+(cross-project). See docs/setup-azure-devops.md section "App in another project".
 
 Still manual (one click, see docs/setup-azure-devops.md section 4): the first run
 of each pipeline asks to "Permit" access to the app repository.
@@ -29,6 +34,7 @@ import argparse
 import json
 import shlex
 import shutil
+from urllib.parse import quote
 import subprocess
 import sys
 from pathlib import Path
@@ -66,9 +72,11 @@ class Runner:
         return proc.stdout.strip() if proc.returncode == 0 else ""
 
 
-def describe(app: str) -> dict:
-    proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "generate_pipelines.py"), "--describe", app],
-                          capture_output=True, text=True)
+def describe(app: str, registry: str | None = None) -> dict:
+    cmd = [sys.executable, str(ROOT / "scripts" / "generate_pipelines.py"), "--describe", app]
+    if registry:
+        cmd += ["--registry", registry]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
         raise SystemExit(proc.stderr.strip())
     return json.loads(proc.stdout)
@@ -82,18 +90,29 @@ def main() -> int:
     ap.add_argument("--sec-branch", default="main")
     ap.add_argument("--app", required=True, help="app name in apps/registry.yaml")
     ap.add_argument("--apply", action="store_true", help="execute the commands (default: preview only)")
+    ap.add_argument("--registry", help="alternative apps/registry.yaml (tests)")
     args = ap.parse_args()
 
-    cfg = describe(args.app)
+    cfg = describe(args.app, args.registry)
     run = Runner(args.apply, args.org)
     folder = f"\\security\\{cfg['name']}"
-    print(f"# Onboarding {cfg['name']} ({cfg['project']}/{cfg['repository']}) - {'APPLY' if args.apply else 'PREVIEW'}\n")
+    org = args.org.rstrip("/")
+    # Pipelines always live in the app's project (Build Validation needs it).
+    pipe_project = cfg["project"]
+    cross_project = pipe_project.lower() != args.sec_project.lower()
+    # A YAML repo in another project is referenced by its clone URL.
+    sec_repo_ref = f"{org}/{quote(args.sec_project)}/_git/{quote(args.sec_repo)}" if cross_project else args.sec_repo
+    print(f"# Onboarding {cfg['name']} ({cfg['project']}/{cfg['repository']}) - {'APPLY' if args.apply else 'PREVIEW'}")
+    if cross_project:
+        print(f"# Cross-project: pipelines are created in '{pipe_project}' and read their YAML from "
+              f"'{args.sec_project}/{args.sec_repo}'")
+    print()
 
     pipeline_ids: dict[str, str] = {}
     for mode in MODES:
         p = cfg["pipelines"][mode]
         existing = run.az_read("pipelines", "show", "--name", p["name"], "--folder-path", folder,
-                               "--project", args.sec_project, query="id")
+                               "--project", pipe_project, query="id")
         if existing:
             print(f"# pipeline {p['name']} already exists (id {existing})")
             pipeline_ids[mode] = existing
@@ -102,8 +121,8 @@ def main() -> int:
             "pipelines", "create",
             "--name", p["name"],
             "--folder-path", folder,
-            "--project", args.sec_project,
-            "--repository", args.sec_repo,
+            "--project", pipe_project,
+            "--repository", sec_repo_ref,
             "--repository-type", "tfsgit",
             "--branch", args.sec_branch,
             "--yml-path", p["yaml"],
@@ -135,9 +154,13 @@ def main() -> int:
             "--valid-duration", "0",
         )
 
+    steps = [f"#  - grant 'Read' on {cfg['project']}/{cfg['repository']} to the build service identity of '{pipe_project}'"]
+    if cross_project:
+        steps.append(f"#  - cross-project: give '{pipe_project} Build Service ({org.rsplit('/', 1)[-1]})' access to project "
+                     f"'{args.sec_project}' and 'Read' on the {args.sec_repo} repository")
+        steps.append(f"#  - in '{pipe_project}', deny 'Edit build pipeline' on folder \\security to non-security users")
     print(
-        "\n# Remaining manual steps:\n"
-        f"#  - grant 'Read' on {cfg['project']}/{cfg['repository']} to the build service identity\n"
+        "\n# Remaining manual steps:\n" + "\n".join(steps) + "\n"
         "#  - open each new pipeline once and click 'Permit' for the repository resource\n"
         f"#  - open a test PR to {cfg['default_branch']} and check the 'Security gate' policy runs\n"
         "#  (details: docs/setup-azure-devops.md sections 4-7)"

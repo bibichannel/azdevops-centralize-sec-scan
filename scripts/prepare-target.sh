@@ -36,18 +36,30 @@ PR_TARGET_BRANCH="$(val "${PR_TARGET_BRANCH:-}")"
 PR_SOURCE_REPO_URI="$(val "${PR_SOURCE_REPO_URI:-}")"
 APP_REF="$(val "${APP_REF:-}")"
 APP_VERSION="$(val "${APP_VERSION:-}")"
+APP_URL="$(val "${APP_URL:-}")" # resources.repositories.app.url
 APP_NAME="$(val "${APP_NAME:-}")"
 
 mkdir -p "$REPORT_DIR/sarif"
 cd "$APP_DIR"
 git rev-parse --git-dir >/dev/null 2>&1 || die "$APP_DIR is not a git checkout of the application repository"
 
-# Last path segment of a git URL, URL-decoded and lower-cased.
-repo_from_url() {
-  local u="${1%/}"
+# Identity of an Azure Repos URL: "project/repo" when the URL has the
+# .../<project>/_git/<repo> form, otherwise just "repo". URL-decoded, lower-case.
+# Comparing the project too matters when several projects have a repo with the
+# same name (dev-01 in project A and dev-01 in project B).
+repo_id_from_url() {
+  local u="${1%/}" repo project=""
   u="${u%.git}"
-  u="${u##*/}"
-  printf '%b' "${u//%/\\x}" | tr '[:upper:]' '[:lower:]'
+  repo="${u##*/}"
+  if [[ "$u" == */_git/* ]]; then
+    project="${u%/_git/*}"
+    project="${project##*/}"
+  fi
+  printf '%b' "${project:+${project//%/\\x}/}${repo//%/\\x}" | tr '[:upper:]' '[:lower:]'
+}
+
+same_repo() { # same_repo <id-a> <id-b>: compare project too when both ids have it
+  if [[ "$1" == */* && "$2" == */* ]]; then [[ "$1" == "$2" ]]; else [[ "${1##*/}" == "${2##*/}" ]]; fi
 }
 
 fetch_branch() {
@@ -55,8 +67,8 @@ fetch_branch() {
     || die "could not fetch branch '$1' of the application repository (check build service permissions)"
 }
 
-APP_REPO="$(repo_from_url "$(git remote get-url origin)")"
-[[ -n "$APP_NAME" ]] || APP_NAME="$APP_REPO"
+APP_REPO="$(repo_id_from_url "${APP_URL:-$(git remote get-url origin)}")"
+[[ -n "$APP_NAME" ]] || APP_NAME="${APP_REPO##*/}"
 
 HISTORY_RANGE="none"
 BASELINE_SHA="none"
@@ -71,8 +83,8 @@ pr)
 
   # Guard against Build Validation being attached to the wrong repository: we
   # would otherwise scan PR !<id> of *this* repo and report a false PASS.
-  PR_REPO="$(repo_from_url "$PR_SOURCE_REPO_URI")"
-  if [[ "$PR_REPO" != "$APP_REPO" ]]; then
+  PR_REPO="$(repo_id_from_url "$PR_SOURCE_REPO_URI")"
+  if ! same_repo "$PR_REPO" "$APP_REPO"; then
     die "PR !${PR_ID} comes from repository '${PR_REPO}' but this pipeline scans '${APP_REPO}'. Point the Build Validation policy of '${PR_REPO}' to its own security pipeline (PRs from forks are not supported)."
   fi
 

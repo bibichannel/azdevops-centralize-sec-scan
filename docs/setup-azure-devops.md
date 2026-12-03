@@ -46,7 +46,7 @@ Ngoài ra tạo một lần duy nhất `sec-01-selftest` từ `/pipelines/selfte
 ## 4. Quyền truy cập repo của app
 
 1. **Build service có quyền đọc dev-01:** vào **Project settings → Repositories → dev-01 → Security**. Với identity `<Project> Build Service (<org>)`, đặt **Read = Allow**.
-   - Nếu dev-01 nằm ở project khác: vào **Project settings → Pipelines → Settings** và tắt **Limit job authorization scope to current project for non-release pipelines**. Một cách khác là cấp quyền Read cho `Project Collection Build Service (<org>)`.
+   - Nếu app nằm ở **project khác** với sec-01, xem mục 10. **Đừng** tắt *Limit job authorization scope* để giải quyết việc này.
 2. **Cấp quyền cho pipeline dùng repository resource:** lần chạy đầu tiên của mỗi pipeline sẽ dừng ở trạng thái *"This pipeline needs permission to access a resource"*. Bấm **View → Permit**.
    - Nên chạy tay `sec-<app>-ci` một lần để làm bước này.
    - Riêng `sec-<app>-pr` sẽ báo lỗi khi chạy tay vì không phải PR. Hãy permit nó từ lần chạy đầu tiên do PR kích hoạt, hoặc vào **Project settings → Repositories → dev-01 → Security → Pipeline permissions** và thêm pipeline vào đó.
@@ -117,3 +117,64 @@ Xem [scaling.md](scaling.md). Tóm tắt:
 3. Cấp quyền repo và bấm Permit (mục 4).
 
 Script `prepare-target.sh` sẽ fail nếu Build Validation của repo A trỏ nhầm vào pipeline của repo B.
+
+## 10. App repo nằm ở project khác với sec-01
+
+Ví dụ: sec-01 nằm ở project `Security`, còn `dev-02` nằm ở project `Shop` (cùng organization).
+
+### Ràng buộc của Azure DevOps
+
+- **Build Validation chỉ chọn được pipeline của cùng project với repo.** Pipeline được định danh bằng ID trong phạm vi một project, nên branch policy của `Shop/dev-02` không trỏ được tới một pipeline nằm trong project `Security`.
+- **Pipeline thì có thể đọc YAML từ repo ở project khác.** Khi tạo pipeline, bạn chọn project chứa repo trước rồi mới chọn repo.
+
+Vì vậy, **pipeline của app được tạo trong project của app** (`Shop`), và YAML vẫn lấy từ `Security/sec-01`. Logic, policy và exception vẫn nằm ở sec-01, không có gì bị copy sang project `Shop`.
+
+```
+Project Security                          Project Shop
+┌──────────────────────┐                  ┌──────────────────────────────────────┐
+│ repo sec-01          │◄── YAML + ───────│ pipelines \security\dev-02\         │
+│  apps/dev-02/*.yml   │    templates     │   sec-dev-02-pr / -ci / -full        │
+│  templates/ policies/│    (read only)   │ repo dev-02                          │
+└──────────────────────┘                  │   main: Build Validation → sec-dev-02-pr
+                                          └──────────────────────────────────────┘
+```
+
+### Cấu hình
+
+**1. Registry:** khai báo `project` của app:
+
+```yaml
+apps:
+  - name: dev-02
+    project: Shop
+```
+
+File pipeline được sinh ra đã ghi sẵn `name: Shop/dev-02`, nên không cần sửa gì thêm.
+
+**2. Tạo pipeline trong project `Shop`:**
+- Dùng script: `python scripts/onboard_azure.py --org https://dev.azure.com/<org> --sec-project Security --app dev-02`. Script tự tạo pipeline trong `Shop`, trỏ YAML về `Security/sec-01`.
+- Hoặc làm tay trong UI: vào project `Shop` → **New pipeline** → **Azure Repos Git** → chọn project `Security` → repo `sec-01` → **Existing YAML** → `/apps/dev-02/security-pr.yml`. Làm tương tự cho `-ci` và `-full`.
+
+**3. Quyền: giữ *Limit job authorization scope* ở trạng thái bật** (đây là khuyến nghị bảo mật của Microsoft):
+- Khi setting này bật, pipeline của `Shop` chạy bằng identity **`Shop Build Service (<org>)`**, và mặc định chỉ đọc được repo trong `Shop`.
+- Muốn đọc sec-01, cần cấp quyền cho identity đó ở project `Security`:
+  - Cho nó quyền truy cập project `Security`, ví dụ thêm vào nhóm *Readers*.
+  - Đặt **Read = Allow** trên repo `sec-01`: **Security project → Project settings → Repositories → sec-01 → Security**.
+- Đây là quyền **chỉ đọc**, theo chiều `Shop → sec-01`. Repo sec-01 vẫn chỉ Security team được sửa.
+- Nếu *Limit job authorization scope* được bật ở **cấp organization**, project không tự tắt được. Hướng cấp quyền như trên vẫn hoạt động bình thường.
+
+**4. Bấm Permit:** lần chạy đầu tiên, pipeline cần permit **cả hai** repository resource: `self` (sec-01, ở project khác) và `app`.
+
+**5. Branch policy:** tạo Build Validation trên `Shop/dev-02` → `main`, chọn `sec-dev-02-pr`. Pipeline này lúc này đã nằm cùng project nên chọn được. Việc này cần quyền Project Administrator của project `Shop`.
+
+**6. Bảo vệ pipeline nằm ngoài project Security.** Pipeline giờ thuộc project `Shop`, nên cần khoá quyền sửa:
+- Vào **Pipelines → folder `\security` → … → Security**: với nhóm *Contributors* (và mọi nhóm không phải Security team), đặt **Edit build pipeline**, **Delete build pipeline**, **Administer build permissions** = **Deny**.
+- Lý do: người có quyền sửa pipeline có thể đổi đường dẫn YAML sang một repo khác do họ kiểm soát. Khi đó Build Validation vẫn "pass", nhưng không còn scan gì nữa.
+- Project Administrator của `Shop` vẫn luôn xoá được branch policy, giống mọi project khác. Cơ chế này bảo vệ trước developer, không bảo vệ trước admin của project đó. Hãy giới hạn số người có quyền admin và theo dõi **Auditing log** của organization.
+
+### Những gì không đổi
+
+- Repository resource trigger (pipeline CI) hoạt động giữa các project trong cùng organization.
+- `prepare-target.sh` so sánh cả **project lẫn tên repo** của PR, nên `Security/dev-01` và `Shop/dev-01` không bị nhầm với nhau.
+- Exception và override theo app (`policies/repos/dev-02.yaml`, `policies/exceptions/dev-02.yaml`) vẫn khai báo theo `name` trong registry, không phụ thuộc project.
+

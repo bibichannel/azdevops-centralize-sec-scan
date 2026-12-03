@@ -37,7 +37,7 @@ python3 scripts/onboard_azure.py --org https://dev.azure.com/<org> --sec-project
 ```
 
 Script sẽ:
-- Tạo 3 pipeline `sec-dev-05-{pr,ci,full}` trong folder `\security\dev-05`.
+- Tạo 3 pipeline `sec-dev-05-{pr,ci,full}` trong folder `\security\dev-05` **của project chứa app** (ở đây là `Shop`). Nếu project này khác project của sec-01, cần cấp thêm quyền đọc chéo project (xem [setup-azure-devops.md](setup-azure-devops.md#10-app-repo-nằm-ở-project-khác-với-sec-01)).
 - Gắn Build Validation (Required) vào `main` của `orders-api`.
 
 Các bước vẫn phải làm tay:

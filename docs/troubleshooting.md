@@ -47,3 +47,9 @@ Tool được bật cho app nhưng chưa có `tools.<x>` trong `policies/securit
 
 ### `generated pipelines are out of date` trong selftest
 Ai đó đã sửa `apps/registry.yaml` mà chưa chạy `python tasks.py generate`, hoặc đã sửa tay file trong `apps/<app>/`. Chạy `python tasks.py generate` rồi commit lại.
+
+### Không chọn được pipeline `sec-<app>-pr` trong Build Validation
+Pipeline nằm ở project khác với repo app. Build Validation chỉ liệt kê pipeline của cùng project. Hãy tạo pipeline trong project của app, trỏ YAML về sec-01 (xem `setup-azure-devops.md` mục 10).
+
+### `TF401019` / `repository ... does not exist or you do not have permissions` khi checkout sec-01
+Pipeline nằm ở project của app nhưng identity `<AppProject> Build Service` chưa có quyền đọc project hoặc repo sec-01 (xem `setup-azure-devops.md` mục 10, bước 3).

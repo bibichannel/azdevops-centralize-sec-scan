@@ -198,6 +198,18 @@ class TestPrepareTargetPR(ScriptTestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("other-app", r.stderr)
 
+    def test_same_repo_name_in_another_project_is_rejected(self):
+        # dev-01 exists in project A and in project B: names match, projects do not
+        r = self.prepare_pr(APP_URL="https://acme@dev.azure.com/acme/ProjectA/_git/dev-01",
+                            PR_SOURCE_REPO_URI="https://acme@dev.azure.com/acme/ProjectB/_git/dev-01")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("projectb/dev-01", r.stderr)
+
+    def test_cross_project_url_forms_match(self):
+        r = self.prepare_pr(APP_URL="https://acme@dev.azure.com/acme/Shop%20Team/_git/Dev-01",
+                            PR_SOURCE_REPO_URI="https://acme.visualstudio.com/Shop%20Team/_git/dev-01")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_missing_merge_ref_fails_with_hint(self):
         r = self.prepare_pr(PR_ID="999")
         self.assertNotEqual(r.returncode, 0)

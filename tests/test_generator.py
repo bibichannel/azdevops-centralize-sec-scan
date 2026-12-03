@@ -179,5 +179,27 @@ class TestRepository(unittest.TestCase):
         self.assertIn("--build-definition-id '<sec-dev-02-pr-id>'", r.stdout)
 
 
+class TestOnboardingProjects(unittest.TestCase):
+    def onboard(self, sec_project, app_yaml):
+        reg = registry(BASE + textwrap.indent(textwrap.dedent(app_yaml), "  "))
+        return subprocess.run([sys.executable, str(ROOT / "scripts" / "onboard_azure.py"), "--org", "https://dev.azure.com/acme/",
+                               "--sec-project", sec_project, "--app", "dev-02", "--registry", str(reg)],
+                              capture_output=True, text=True)
+
+    def test_same_project_uses_repo_name(self):
+        r = self.onboard("Proj", "- name: dev-02\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("--project Proj --repository sec-01 ", r.stdout)
+        self.assertNotIn("Cross-project", r.stdout)
+
+    def test_app_in_other_project_gets_pipelines_in_its_own_project(self):
+        r = self.onboard("Security Team", "- name: dev-02\n  project: Shop\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # pipelines + policy in the APP's project, YAML from sec-01 in the security project (by URL)
+        self.assertIn("az pipelines create --name sec-dev-02-pr --folder-path '\\security\\dev-02' --project Shop "
+                      "--repository https://dev.azure.com/acme/Security%20Team/_git/sec-01", r.stdout)
+        self.assertIn("az repos policy build create --project Shop", r.stdout)
+        self.assertIn("access to project 'Security Team'", r.stdout)
+
 if __name__ == "__main__":
     unittest.main()
