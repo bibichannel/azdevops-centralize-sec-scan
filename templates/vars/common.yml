@@ -25,6 +25,15 @@ variables:
     value: ${{ parameters.app.defaultBranch }}
   - name: SCAN_TOOLS
     value: ${{ join(' ', parameters.tools) }}
+  # Metadata of the `app` repository resource (branch, commit, URL of the run).
+  # Must be read with a RUNTIME expression $[ ... ]: the macro form
+  # $(resources.repositories.app.ref) is NOT expanded and stays literal text.
+  - name: APP_REF
+    value: $[ resources.repositories.app.ref ]
+  - name: APP_VERSION
+    value: $[ resources.repositories.app.version ]
+  - name: APP_URL
+    value: $[ resources.repositories.app.url ]
   # App/tool settings (e.g. SEMGREP_RULESETS, DIFF_AWARE) become env vars of every step.
   - ${{ each setting in parameters.settings }}:
       - name: ${{ setting.key }}

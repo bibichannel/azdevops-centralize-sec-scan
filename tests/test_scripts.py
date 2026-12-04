@@ -234,9 +234,25 @@ class TestPrepareTargetCI(ScriptTestCase):
         self.assertEqual(v["SCAN_HISTORY_RANGE"], f"{self.main_sha}~1..{self.main_sha}")
         self.assertEqual(v["SCAN_BASELINE_SHA"], "none")
 
-    def test_ci_without_ref_fails(self):
+    def test_ci_without_ref_falls_back_to_checked_out_branch(self):
+        # resource checkout landed on the tip of `dev`, but the ref variable is empty / literal
+        git(self.app, "checkout", "--quiet", "--detach", self.dev_sha)
         r = self.run_script("prepare-target.sh", SCAN_MODE="ci", APP_REF="$(resources.repositories.app.ref)")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("using 'dev'", r.stderr)
+        v = self.scan_vars()
+        self.assertEqual(v["SCAN_HISTORY_RANGE"], f"{self.main_sha}..{self.dev_sha}")
+
+    def test_ci_without_ref_on_default_branch_tip(self):
+        r = self.run_script("prepare-target.sh", SCAN_MODE="ci", APP_REF="")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.scan_vars()["SCAN_HISTORY_RANGE"], f"{self.main_sha}~1..{self.main_sha}")
+
+    def test_ci_without_ref_and_no_matching_branch_fails(self):
+        git(self.app, "checkout", "--quiet", "--detach", f"{self.dev_sha}~1")  # not a branch tip
+        r = self.run_script("prepare-target.sh", SCAN_MODE="ci", APP_REF="")
         self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not the tip of a single branch", r.stderr)
 
     def test_full_mode(self):
         r = self.run_script("prepare-target.sh", SCAN_MODE="full", APP_REF="refs/heads/main")

@@ -66,9 +66,6 @@ jobs:
           PR_SOURCE_BRANCH: $(System.PullRequest.SourceBranch)
           PR_TARGET_BRANCH: $(System.PullRequest.TargetBranch)
           PR_SOURCE_REPO_URI: $(System.PullRequest.SourceRepositoryURI)
-          APP_REF: $(resources.repositories.app.ref)
-          APP_VERSION: $(resources.repositories.app.version)
-          APP_URL: $(resources.repositories.app.url)
 
       # One step per scanner plugin. Each runs even if a previous one failed so
       # developers see every problem in one run; the gate decides pass/fail.

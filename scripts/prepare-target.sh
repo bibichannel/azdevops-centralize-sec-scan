@@ -107,8 +107,19 @@ pr)
   ;;
 # ----------------------------------------------------------------------------
 ci)
-  [[ -n "$APP_REF" ]] \
-    || die "cannot tell which branch of the application repo triggered this run (resources.repositories.app.ref is empty). The CI security pipeline must be triggered by the 'app' repository resource."
+  if [[ -z "$APP_REF" ]]; then
+    # Fallback: derive the branch from the commit the `app` checkout landed on.
+    git fetch --no-tags --force --quiet origin "+refs/heads/*:refs/remotes/origin/*" || true
+    mapfile -t CANDIDATES < <(git for-each-ref --points-at HEAD --format='%(refname:lstrip=3)' refs/remotes/origin | grep -vx HEAD || true)
+    if ((${#CANDIDATES[@]} == 1)); then
+      APP_REF="refs/heads/${CANDIDATES[0]}"
+    elif printf '%s\n' "${CANDIDATES[@]}" | grep -qx "$DEFAULT_BRANCH"; then
+      APP_REF="refs/heads/${DEFAULT_BRANCH}"
+    fi
+    [[ -n "$APP_REF" ]] \
+      || die "cannot tell which branch of the application repo triggered this run (resources.repositories.app.ref is empty and HEAD $(git rev-parse --short HEAD) is not the tip of a single branch). The CI security pipeline must be triggered by the 'app' repository resource, or run manually with the 'app' resource version set to a branch."
+    warn "resources.repositories.app.ref is empty - using '${APP_REF#refs/heads/}' (branch whose tip is the checked-out commit)"
+  fi
   BRANCH="${APP_REF#refs/heads/}"
 
   if [[ -n "$APP_VERSION" && "$(git rev-parse HEAD)" != "$APP_VERSION" ]]; then

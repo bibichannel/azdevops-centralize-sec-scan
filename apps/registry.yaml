@@ -34,7 +34,7 @@
 version: 1
 
 defaults:
-  project: YourProject                 # <-- CHANGE
+  project: dev-01                      # Azure DevOps project of the app repos
   default_branch: main
   ci_branches: [dev, main]
   tools: [gitleaks, semgrep, trivy]

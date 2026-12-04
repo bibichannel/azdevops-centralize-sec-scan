@@ -16,7 +16,9 @@ Bạn đã chạy tay `sec-<app>-pr`. Pipeline này chỉ chạy được khi đ
 Build Validation của repo X đang trỏ nhầm vào pipeline của repo Y. Hãy onboard X như một app riêng (`docs/scaling.md`). Ngoài ra, PR từ fork không được hỗ trợ.
 
 ### `cannot tell which branch of the application repo triggered this run`
-`sec-<app>-ci` được trigger không phải từ resource `app`, ví dụ do ai đó thêm CI trigger cho sec-01. Giữ `trigger: none` và chỉ dùng `resources.repositories[].trigger`.
+- Template đọc nhánh của app qua `$[ resources.repositories.app.ref ]` (runtime expression, trong `templates/vars/common.yml`). Dạng macro `$(resources.repositories.app.ref)` **không** được Azure thay giá trị. Nếu bạn tự viết template, hãy dùng `$[ ... ]`.
+- Nếu biến vẫn rỗng, script tự lấy nhánh có tip trùng với commit vừa checkout. Lỗi chỉ còn xuất hiện khi commit đó không phải tip của nhánh nào. Trường hợp này xảy ra khi chạy tay và chọn một commit cụ thể ở mục *Resources*: hãy chọn một branch thay vì một commit.
+- Không thêm CI trigger cho chính sec-01. Giữ `trigger: none` và chỉ dùng `resources.repositories[].trigger`.
 
 ### `sec-<app>-ci` không chạy khi push
 - Repository resource trigger chỉ hoạt động với Azure Repos Git trong cùng organization.
