@@ -54,7 +54,7 @@ Ai đó đã sửa `apps/registry.yaml` mà chưa chạy `python tasks.py genera
 Pipeline nằm ở project khác với repo app, mà Build Validation chỉ liệt kê pipeline của cùng project. Hãy tạo riêng `sec-<app>-pr` trong project của app, trỏ YAML về cisd-security; `-full` (và `-ci`) vẫn để ở project của cisd-security (xem `setup-azure-devops.md` mục 10).
 
 ### `TF401019` / `repository ... does not exist or you do not have permissions` khi checkout cisd-security
-Identity build service của project chứa pipeline chưa có quyền đọc project hoặc repo bên kia. Pipeline của app và `sec-<app>-pr` (ở project app) cần đọc `cisd-security`; `-ci`/`-full` (ở project security) cần đọc repo app. Xem `setup-azure-devops.md` mục 4 và 10.
+Identity build service của project chứa pipeline chưa có quyền đọc project hoặc repo bên kia. Cần **cả hai**: *View project-level information* trên project kia (ví dụ thêm vào nhóm Readers) và Read trên repo; chỉ có quyền repo vẫn ra TF401019. Pipeline của app và `sec-<app>-pr` (ở project app) cần đọc `cisd-security`; `-ci`/`-full` (ở project security) cần đọc repo app. Xem `setup-azure-devops.md` mục 4 và 10.
 
 ## Envelope (pipeline của app)
 
@@ -63,6 +63,9 @@ Envelope từ chối stage của bạn, tên file chính là lý do:
 - `stage-names-security_source-and-security_image-are-reserved.yml`: đổi tên stage.
 - `deployment-jobs-must-be-in-deployStages-not-buildStages.yml`: chuyển job `deployment:` sang `deployStages`.
 Xem [for-app-teams.md](for-app-teams.md#3-quy-tắc-cho-stage-của-bạn).
+
+### `The 'buildStages' parameter is not a valid StageList` ... `File /templates/modules/... not found`
+Template của cisd-security được tham chiếu bên trong `buildStages` / `deployStages` bằng đường dẫn tương đối. Stage được expand bên trong `templates/envelope.yml`, nên Azure tính đường dẫn từ `templates/`. Dùng đường dẫn tuyệt đối: `- template: /modules/steps/save-image.yml@security`.
 
 ### `Expected a sequence` / lỗi compile ở `dependsOn`
 `dependsOn` trong `buildStages` / `deployStages` phải là danh sách: `dependsOn: [build]`, không phải `dependsOn: build`.
@@ -74,7 +77,7 @@ Xem [for-app-teams.md](for-app-teams.md#3-quy-tắc-cho-stage-của-bạn).
 `appName` phải là tên của **chính repo này** trong registry. Nếu repo vừa đổi tên hoặc chuyển project, Security team cập nhật `repository` / `project` trong registry.
 
 ### `requires an image scan for <app>, but this pipeline publishes no image`
-Registry đặt `image.required: true` cho app. Thêm `modules/steps/save-image.yml@security` vào job build image và đặt `imageArtifact` ([for-app-teams.md](for-app-teams.md#2-nếu-bạn-build-container-image)).
+Registry đặt `image.required: true` cho app. Thêm `/modules/steps/save-image.yml@security` (có dấu `/` ở đầu) vào job build image và đặt `imageArtifact` ([for-app-teams.md](for-app-teams.md#2-nếu-bạn-build-container-image)).
 
 ### `image.tar does not match the sha256 in image-metadata.json`
 Artifact image bị sửa hoặc bị publish lại sau `save-image`. Chỉ publish artifact bằng module `save-image`.

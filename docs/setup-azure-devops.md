@@ -58,6 +58,8 @@ Một lần duy nhất (project của cisd-security): `cisd-security-selftest` (
 | `<project security> Build Service (<org>)` | Read code, View builds, View build pipeline (+ có thể Queue builds) trên các project được audit | Compliance audit ([compliance.md](compliance.md)) |
 
 - Giữ **Limit job authorization scope** ở trạng thái **bật**; cấp quyền tường minh như bảng trên.
+- **Cross-project:** quyền Read trên repo là **chưa đủ**. Identity còn cần *View project-level information* trên project chứa repo, nếu không git báo `TF401019 ... does not exist or you do not have permissions`. Cách đơn giản: thêm `<project pipeline> Build Service (<org>)` vào nhóm **Readers** của project kia. Cách hẹp hơn (như `quickstart_azure.py` làm): chỉ cấp *View project-level information* + Read trên đúng repo đó.
+- Nếu *Limit job authorization scope* bị **tắt**, job chạy bằng `Project Collection Build Service (<org>)`: cấp quyền cho identity đó thay vì build service của project.
 - **Permit:** lần chạy đầu tiên, mỗi pipeline dừng ở *"This pipeline needs permission to access a resource"*. Bấm **View → Permit** (repo app cho pipeline security; repo `cisd-security` cho pipeline của app). Với `sec-<app>-pr`, permit từ lần chạy đầu tiên do PR kích hoạt, hoặc thêm pipeline vào **Project settings → Repositories → <repo> → Security → Pipeline permissions**.
 - Giữ bật *Protect access to repositories in YAML pipelines*.
 

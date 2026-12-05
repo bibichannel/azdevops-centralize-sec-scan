@@ -33,6 +33,8 @@ die() {
 # literal text. Treat that as "not set".
 val() {
   local v="${1:-}"
+  # A literal "$(" prefix is exactly what we look for (not an expansion):
+  # shellcheck disable=SC2016
   [[ "$v" == '$('* ]] && v=""
   printf '%s' "$v"
 }

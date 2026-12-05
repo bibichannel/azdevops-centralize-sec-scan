@@ -191,13 +191,17 @@ class TestRepository(unittest.TestCase):
                 self.assertIn(tool, policy.tools, f"{app.name}/{tool}")
 
     def test_describe(self):
-        r = self.run_gen("--describe", "dev-01")
+        # works on any registry content (the quickstart rewrites it for the test organisation)
+        reg = gen.load_registry(ROOT / "apps" / "registry.yaml", TOOLS)
+        app = next((a for a in reg.apps if a.pipeline == "envelope"), reg.apps[0])
+        r = self.run_gen("--describe", app.name)
         self.assertEqual(r.returncode, 0, r.stderr)
         data = json.loads(r.stdout)
-        self.assertEqual(data["pipelines"]["pr"]["yaml"], "apps/dev-01/security-pr.yml")
-        self.assertNotIn("ci", data["pipelines"])
-        self.assertEqual(data["stub"], "apps/dev-01/app-pipeline.yml")
-        self.assertEqual(data["security"]["repository"], "cisd-security")
+        self.assertEqual(data["pipelines"]["pr"]["yaml"], f"apps/{app.name}/security-pr.yml")
+        self.assertEqual("ci" in data["pipelines"], app.pipeline == "managed")
+        if app.pipeline == "envelope":
+            self.assertEqual(data["stub"], f"apps/{app.name}/app-pipeline.yml")
+        self.assertEqual(data["security"]["repository"], reg.security.repository)
 
 
 if __name__ == "__main__":

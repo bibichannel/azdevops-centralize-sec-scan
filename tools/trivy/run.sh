@@ -6,6 +6,7 @@
 set -euo pipefail
 # shellcheck source=scripts/common.sh
 source "$SEC_DIR/scripts/common.sh"
+TOOL="${TOOL:?TOOL is set by scripts/run-tool.sh}"
 require_env APP_DIR
 
 # Trivy only sees dependencies declared in a manifest / lock file. Without one

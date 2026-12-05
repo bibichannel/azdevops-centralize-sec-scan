@@ -7,6 +7,7 @@
 set -euo pipefail
 # shellcheck source=scripts/common.sh
 source "$SEC_DIR/scripts/common.sh"
+TOOL="${TOOL:?TOOL is set by scripts/run-tool.sh}"
 
 OUT_DIR="$REPORT_DIR/.${TOOL}-out"
 mkdir -p "$OUT_DIR"

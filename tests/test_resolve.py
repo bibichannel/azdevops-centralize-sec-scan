@@ -144,6 +144,14 @@ class TestResolve(ResolveTestCase):
         self.assertIn("CISD_SETTINGS_FILE", r.stdout)
 
 
+def release_app():
+    """(name, repo url) of an app of the registry shipped with this release (any content)."""
+    import generate_pipelines as gen
+    import security_gate as gate
+    app = gen.load_registry(ROOT / "apps" / "registry.yaml", gate.discover_tools(ROOT / "tools")).apps[0]
+    return app.name, f"https://dev.azure.com/acme/{app.project}/_git/{app.repository}"
+
+
 class TestConfigSource(ResolveTestCase):
     def test_config_dir_is_exported_for_the_gate(self):
         self.assertEqual(self.run_resolve(), 0, self.stderr)
@@ -151,15 +159,16 @@ class TestConfigSource(ResolveTestCase):
 
     def test_newer_schema_falls_back_to_release_configuration(self):
         self.registry.write_text(REGISTRY.replace("version: 2", "version: 3"))
-        # the release's own registry does not know dev-01 in project Proj, but knows dev-01/dev-01
-        code = self.run_resolve(url="https://dev.azure.com/acme/dev-01/_git/dev-01")
+        name, url = release_app()                    # resolved against the release's own registry
+        code = self.run_resolve(app=name, url=url)
         self.assertEqual(code, 0, self.stderr)
         self.assertIn("schema version 3", self.stderr)
         self.assertEqual(self.vars()["CISD_CONFIG_DIR"], str(ROOT))
 
     def test_missing_config_falls_back(self):
         shutil.rmtree(self.config)
-        self.assertEqual(self.run_resolve(url="https://dev.azure.com/acme/dev-01/_git/dev-01"), 0, self.stderr)
+        name, url = release_app()
+        self.assertEqual(self.run_resolve(app=name, url=url), 0, self.stderr)
         self.assertIn("no configuration", self.stderr)
 
     def test_invalid_config_fails_closed(self):

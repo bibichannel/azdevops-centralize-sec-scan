@@ -63,13 +63,34 @@ class TestTemplateFiles(unittest.TestCase):
                     continue
                 with self.subTest(file=f.relative_to(ROOT).as_posix(), ref=ref):
                     if ref.endswith("@security"):          # app pipelines -> cisd-security root
-                        target = ROOT / ref[: -len("@security")]
+                        target = ROOT / ref[: -len("@security")].lstrip("/")
                     else:
                         target = (f.parent / ref).resolve()
                     if "/errors/" in target.as_posix():
                         self.assertFalse(target.exists(), "errors/ templates must NOT exist (they are error messages)")
                     else:
                         self.assertTrue(target.exists(), f"{ref} -> {target}")
+
+    def test_security_templates_inside_app_stages_use_absolute_paths(self):
+        # stages are expanded inside templates/envelope.yml: a relative path would be
+        # resolved from templates/ ("File /templates/modules/... not found")
+        sys_path = str(ROOT / "scripts")
+        import sys
+        if sys_path not in sys.path:
+            sys.path.insert(0, sys_path)
+        import quickstart_azure as qs
+        cfg = qs.load_config(ROOT / "quickstart" / "azure-demo.yaml")
+        texts = {f.relative_to(ROOT).as_posix(): f.read_text(encoding="utf-8")
+                 for f in (ROOT / "examples").rglob("*.yml")}
+        texts.update({f"quickstart:{a.name}": qs.app_pipeline(cfg, a) for a in cfg.apps})
+        for name, text in texts.items():
+            data = yaml.safe_load(text)
+            extends = (data.get("extends") or {}).get("template")
+            for node in walk(data):
+                ref = node.get("template") if isinstance(node, dict) else None
+                if isinstance(ref, str) and ref.endswith("@security") and ref != extends:
+                    with self.subTest(file=name, ref=ref):
+                        self.assertTrue(ref.startswith("/"), "use an absolute path: /" + ref)
 
     def test_errors_folder_has_no_templates(self):
         self.assertEqual(list((ROOT / "errors").glob("*.yml")), [])
@@ -126,6 +147,24 @@ class TestModules(unittest.TestCase):
         for var in ("BASH_ENV", "ENV", "LD_PRELOAD", "PYTHONPATH", "DOCKER_HOST", "DOCKER_CONFIG"):
             self.assertEqual(names.get(var), "", var)
         self.assertEqual(names["SCAN_PREPARED"], "false")
+
+    def test_directories_match_checkout_paths(self):
+        # Build.SourcesDirectory changes meaning with the number of checkout steps
+        names = {v["name"]: v.get("value") for v in
+                 yaml.safe_load((ROOT / "modules" / "vars.yml").read_text())["variables"]
+                 if isinstance(v, dict) and "name" in v}
+        self.assertEqual(names["SEC_DIR"], "$(Pipeline.Workspace)/s/sec")
+        self.assertEqual(names["APP_DIR"], "$(Pipeline.Workspace)/s/app")
+        for job in ("source-scan-job.yml", "image-scan-job.yml"):
+            steps = yaml.safe_load((ROOT / "modules" / job).read_text())["jobs"][0]["steps"]
+            paths = {s["path"] for s in steps if isinstance(s, dict) and "checkout" in s}
+            with self.subTest(job):
+                self.assertIn("s/sec", paths)
+                self.assertTrue(paths <= {"s/sec", "s/app"}, paths)
+        for f in list((ROOT / "modules").rglob("*.yml")) + list((ROOT / "templates").glob("*.yml")):
+            with self.subTest(f.name):
+                code = "\n".join(line.split("#", 1)[0] for line in f.read_text().splitlines())
+                self.assertNotIn("$(Build.SourcesDirectory)", code)
 
     def test_resolve_runs_before_any_scan(self):
         for job in ("source-scan-job.yml", "image-scan-job.yml"):

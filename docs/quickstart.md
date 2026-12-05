@@ -1,6 +1,6 @@
 # Quick start: dựng môi trường test bằng một lệnh
 
-`scripts/quickstart_azure.py` dựng toàn bộ mô hình trên một organization Azure DevOps để test: repo, code, tag, pipeline, quyền, branch policy, PR thử nghiệm, và chạy lần đầu. Script chạy được trên **macOS, Windows, Ubuntu**, chỉ cần **Python ≥ 3.10 + PyYAML**. Không cần `git` hay `az`, vì mọi thứ đi qua REST API bằng PAT.
+`scripts/quickstart_azure.py` dựng toàn bộ mô hình trên một organization Azure DevOps để test: repo, code, tag, pipeline, quyền, branch policy, PR thử nghiệm, và chạy lần đầu. Script chạy được trên **macOS, Windows, Ubuntu**, chỉ cần **Python ≥ 3.9 + PyYAML**. Không cần `git` hay `az`, vì mọi thứ đi qua REST API bằng PAT.
 
 > Dành cho **organization test**. Nội dung repo security bị thay bằng repo này, cấu hình lại cho các app trong file config.
 
@@ -54,7 +54,7 @@ Script **idempotent**: lỗi giữa chừng thì sửa rồi chạy lại, nhữ
 | 7. PR thử | Nhánh `test/security-gate` chứa code cố tình có lỗi (`examples/dev-01-smoke` + một token GitHub **giả**), mỗi app một PR |
 | 8. Chạy | Queue `app-01`, `app-02`, `sec-*-full`, `selftest` |
 
-Cuối output là các link tới pipeline và PR.
+Cuối output là các link tới pipeline và PR. Project/repo mà script **tạo mới** được ghi vào `quickstart/.quickstart-state.json` để lệnh dọn dẹp biết được phép xoá gì.
 
 ## 4. Kết quả mong đợi
 
@@ -72,13 +72,38 @@ Thử thêm:
 - Chạy `cisd-security-compliance`. Với quyền mặc định, audit có thể báo thiếu quyền đọc build/policy ở project `commercial-web-app`; cấp quyền theo [compliance.md](compliance.md).
 - Required template check trên environment `app-01-dev` (được tạo ở lần deploy đầu tiên): [required-template-check.md](required-template-check.md).
 
-## 5. Nếu có lỗi
+## 5. Dọn dẹp
+
+```bash
+python3 scripts/quickstart_azure.py --destroy            # XEM TRƯỚC: liệt kê những gì sẽ xoá
+python3 scripts/quickstart_azure.py --destroy --apply    # xoá (hỏi gõ lại tên organization để xác nhận)
+```
+
+| Luôn xoá | Cách nhận biết |
+|---|---|
+| PR thử nghiệm và PR cập nhật | Nhánh nguồn `test/security-gate`, `quickstart/update` (abandon) |
+| Branch policy | *Security gate* trỏ tới `sec-<app>-pr`, required reviewer trên `/azure-pipelines.yml` với message của script |
+| Pipeline (kèm các run) | Đúng tên script tạo. Pipeline trùng tên nhưng khác repo / file YAML / folder thì **giữ lại** và báo |
+| Nhánh `test/security-gate`, `quickstart/update`, tag `v2` | |
+| Environment `<app>-dev` | Chỉ environment do pipeline demo tạo |
+| Quyền cross-project | Chỉ xoá khi quyền đúng bằng những gì script đã cấp; nếu có ai cấp thêm thì giữ và báo |
+
+**Project và repo** chỉ bị xoá nếu **chính script tạo ra** (ghi lại trong `quickstart/.quickstart-state.json`). Project/repo đã có sẵn trước khi chạy script thì được giữ, kèm file đã push. Muốn xoá cả chúng:
+
+```bash
+python3 scripts/quickstart_azure.py --destroy --apply --delete-repos       # xoá cả repo có sẵn
+python3 scripts/quickstart_azure.py --destroy --apply --delete-projects    # xoá cả project có sẵn
+```
+
+Repo bị xoá vào recycle bin (khôi phục được trong 30 ngày), project khôi phục được trong 28 ngày (Organization settings → Overview → Recently deleted projects). Chạy `--destroy` nhiều lần không sao: lần sau sẽ báo *Nothing to delete*.
+
+## 6. Nếu có lỗi
 
 | Thông báo | Cách xử lý |
 |---|---|
 | `HTTP 401` / `not authenticated` | PAT sai organization, hết hạn, hoặc thiếu scope |
 | `HTTP 403` khi tạo project | Bạn cần là Project Collection Administrator, hoặc tự tạo project rồi chạy lại |
-| `! granting Read ... failed` | Cấp tay: Project settings → Repositories → `<repo>` → Security → `<project> Build Service (<org>)` → Read = Allow |
+| `! granting ... failed`, hoặc pipeline báo `TF401019: The Git repository ... does not exist or you do not have permissions` | Identity chạy job chưa thấy được project bên kia. Cấp tay: project **chứa repo** → Project settings → Permissions → **Readers** → Members → thêm `<project chứa pipeline> Build Service (<org>)`. Nếu *Limit job authorization scope to current project* đang **tắt** (Project settings → Pipelines → Settings), identity là `Project Collection Build Service (<org>)` |
 | `! authorizing ... failed` | Bấm **View → Permit** ở lần chạy đầu của pipeline |
 | Run bị kẹt *No hosted parallelism* | Xem mục 1.3 |
 | `Security - image` fail trên `main` của app-01 | Base image `python:3.12-slim` vừa có CVE CRITICAL đã có bản vá. Đó là gate đang hoạt động đúng; build lại sau khi image được cập nhật, hoặc thêm exception có hạn |

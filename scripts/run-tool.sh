@@ -22,7 +22,12 @@ TOOL_DIR="$SEC_DIR/tools/$TOOL"
 [[ -f "$TOOL_DIR/run.sh" && -f "$TOOL_DIR/tool.env" ]] || die "tool '$TOOL' not found: $TOOL_DIR must contain run.sh and tool.env"
 
 STARTED=$SECONDS
-trap 'rc=$?; echo "$((SECONDS - STARTED))" >"$REPORT_DIR/$TOOL.duration" 2>/dev/null || true; write_status "$rc" "$TOOL"' EXIT
+on_exit() {
+  local rc=$?
+  echo "$((SECONDS - STARTED))" >"$REPORT_DIR/$TOOL.duration" 2>/dev/null || true
+  write_status "$rc" "$TOOL"
+}
+trap on_exit EXIT
 load_scan_settings
 mkdir -p "$REPORT_DIR/sarif"
 REPORT_FILE="$REPORT_DIR/$TOOL.json"

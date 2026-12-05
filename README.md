@@ -122,7 +122,7 @@ Thử nghiệm: `python scripts/quickstart_azure.py --apply` dựng toàn bộ t
 
 ## Phát triển
 
-Không cần `make`. Cần Python ≥ 3.10 và PyYAML (`pip install -r scripts/requirements.txt`). Trên Windows, thay `python` bằng `py` ([docs/windows.md](docs/windows.md)).
+Không cần `make`. Cần Python ≥ 3.9 và PyYAML (`pip install -r scripts/requirements.txt`). Trên Windows, thay `python` bằng `py` ([docs/windows.md](docs/windows.md)).
 
 ```bash
 python tasks.py generate   # sau khi sửa apps/registry.yaml hoặc thêm tool

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Quick start: set up a complete TEST environment on Azure DevOps in one command.
 
-Works on macOS, Windows and Linux with Python >= 3.10 + PyYAML only: no git,
+Works on macOS, Windows and Linux with Python >= 3.9 + PyYAML only: no git,
 no az CLI. Everything goes through the Azure DevOps REST API with a PAT.
 
     python scripts/quickstart_azure.py --config quickstart/azure-demo.yaml            # preview (read-only)
@@ -29,6 +29,14 @@ What --apply does (idempotent: run it again after a fix, existing things are reu
    7. branch test/security-gate with deliberately vulnerable code
       (examples/dev-01-smoke + a FAKE token) and a pull request per app
    8. queues the app pipelines, the full scans and the selftest
+
+A branch already protected by branch policies (second run) is updated through
+a pull request from quickstart/update, approved by you and set to
+auto-complete: it merges only when the Security gate passes.
+
+Clean up (preview, then delete):
+    python scripts/quickstart_azure.py --destroy
+    python scripts/quickstart_azure.py --destroy --apply [--delete-repos] [--delete-projects]
 
 Then open the links printed at the end. This is for a TEST organisation: the
 security repo content is replaced by the demo configuration on every run.
@@ -65,7 +73,11 @@ BUILD_POLICY = "0609b952-1397-4640-95ec-e00a01b2c241"
 REVIEWER_POLICY = "fd2167ab-b0be-447a-8ec8-39368250530e"
 GIT_NAMESPACE = "2e9eb7ed-3c0a-47d4-87c1-0ffdd275fd87"
 GIT_READ = 2
+PROJECT_NAMESPACE = "52d39943-cb85-4d7f-8fa8-c6baac873819"
+PROJECT_VIEW = 1    # GENERIC_READ = "View project-level information"
 TEST_BRANCH = "test/security-gate"
+UPDATE_BRANCH = "quickstart/update"
+REVIEWER_MESSAGE = "Pipeline changes need Security team approval"
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", ".venv", "venv", "compliance-report", ".idea", ".vscode"}
 SKIP_FILES = {".DS_Store", "Thumbs.db"}
 
@@ -211,6 +223,12 @@ def demo_compliance(cfg: Config, original: str) -> str:
         yaml.safe_dump(data, sort_keys=False)
 
 
+def write_lf(path: Path, text: str) -> None:
+    # Path.write_text(newline=...) needs Python 3.10; macOS ships 3.9
+    with path.open("w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+
+
 def build_security_tree(cfg: Config) -> dict[str, bytes]:
     """This repository, configured for the demo apps, with generated files regenerated."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -225,9 +243,9 @@ def build_security_tree(cfg: Config) -> dict[str, bytes]:
             if d.is_dir():
                 shutil.rmtree(d)
         reg = stage / "apps" / "registry.yaml"
-        reg.write_text(demo_registry(cfg, reg.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
+        write_lf(reg, demo_registry(cfg, reg.read_text(encoding="utf-8")))
         comp = stage / "policies" / "compliance.yaml"
-        comp.write_text(demo_compliance(cfg, comp.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
+        write_lf(comp, demo_compliance(cfg, comp.read_text(encoding="utf-8")))
         gen = stage / "scripts" / "generate_pipelines.py"
         for args in ([], ["--check"]):
             r = subprocess.run([sys.executable, str(gen), *args], capture_output=True, text=True)
@@ -247,7 +265,7 @@ def app_pipeline(cfg: Config, app: AppSpec) -> str:
               - script: docker build -t {app.name}:$(Build.BuildId) .
                 displayName: docker build
               # save the image as an artifact for the security image stage
-              - template: modules/steps/save-image.yml@security
+              - template: /modules/steps/save-image.yml@security
                 parameters:
                   imageRef: {app.name}:$(Build.BuildId)
 """
@@ -393,12 +411,58 @@ class Client:
 
 
 # --------------------------------------------------------------------------- #
+# What the quickstart created (so --destroy knows what it may delete)
+# --------------------------------------------------------------------------- #
+class State:
+    """Projects and repositories CREATED by --apply (pre-existing ones are never recorded)."""
+
+    def __init__(self, path: Path | None):
+        self.path = path
+        data: dict = {}
+        if path and path.exists():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError:
+                data = {}
+        self.projects: list[str] = list(data.get("created_projects") or [])
+        self.repos: list[str] = list(data.get("created_repos") or [])
+
+    def add(self, kind: str, name: str) -> None:
+        items = self.projects if kind == "project" else self.repos
+        if name not in items:
+            items.append(name)
+            self.save()
+
+    def remove(self, kind: str, name: str) -> None:
+        items = self.projects if kind == "project" else self.repos
+        if name in items:
+            items.remove(name)
+            self.save()
+
+    def save(self) -> None:
+        if not self.path:
+            return
+        if not self.projects and not self.repos:
+            if self.path.exists():
+                self.path.unlink()
+            return
+        self.path.write_text(json.dumps({
+            "note": "written by scripts/quickstart_azure.py; used by --destroy",
+            "created_projects": self.projects, "created_repos": self.repos}, indent=2), encoding="utf-8")
+
+
+def state_path(config: Path) -> Path:
+    return config.resolve().parent / ".quickstart-state.json"
+
+
+# --------------------------------------------------------------------------- #
 # Steps
 # --------------------------------------------------------------------------- #
 class Quickstart:
     def __init__(self, cfg: Config, client: Client, apply: bool, out: Callable[[str], None] = print,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep, state: State | None = None):
         self.cfg, self.c, self.apply, self.out, self.sleep = cfg, client, apply, out, sleep
+        self.state = state or State(None)
         self.projects: dict[str, dict] = {}
         self.repos: dict[str, dict] = {}       # "project/repo" -> repo json
         self.defs: dict[str, dict] = {}        # pipeline name -> definition json
@@ -406,6 +470,7 @@ class Quickstart:
         self.warnings: list[str] = []
         self.me: dict = {}
         self.instance_id: str | None = None
+        self.pending_prs: set[str] = set()     # repos updated through a PR (not merged yet)
 
     # ---------------------------------------------------------------- helpers
     def log(self, msg: str) -> None:
@@ -459,6 +524,7 @@ class Quickstart:
                     raise AzureError(0, f"creating project {name} {status}")
                 self.sleep(2)
             project = self.c.call("GET", self.c.org(f"projects/{urllib.parse.quote(name)}"))
+            self.state.add("project", name)
         if project:
             self.projects[name] = project
         return project
@@ -473,6 +539,7 @@ class Quickstart:
         elif self.doing(f"create repository {ref.path}"):
             repo = self.c.call("POST", self.c.proj(ref.project, "git/repositories"),
                                {"name": ref.repo, "project": {"id": self.projects[ref.project]["id"]}})
+            self.state.add("repo", ref.path)
         if repo:
             self.repos[ref.path] = repo
         return repo
@@ -512,10 +579,54 @@ class Quickstart:
         commit = {"comment": message, "changes": changes}
         if parent and not tip:
             commit["parents"] = [parent]
-        result = self.c.call("POST", self.c.proj(ref.project, f"git/repositories/{repo['id']}/pushes"), {
-            "refUpdates": [{"name": f"refs/heads/{branch}", "oldObjectId": tip or ZERO}],
-            "commits": [commit]})
+        try:
+            result = self.c.call("POST", self.c.proj(ref.project, f"git/repositories/{repo['id']}/pushes"), {
+                "refUpdates": [{"name": f"refs/heads/{branch}", "oldObjectId": tip or ZERO}],
+                "commits": [commit]})
+        except AzureError as exc:
+            if not (exc.status in (400, 403) and ("TF402455" in str(exc) or "pull request" in str(exc).lower())):
+                raise
+            # the branch is protected by branch policies (e.g. by a previous run):
+            # go through a pull request like everybody else
+            self.log(f"  ~ {ref.path}@{branch} is protected by branch policies: updating it through a pull request")
+            self.update_via_pr(ref, branch, files, message, delete_others)
+            return tip
         return result["commits"][-1]["commitId"]
+
+    def update_via_pr(self, ref: RepoRef, branch: str, files: dict[str, bytes], message: str,
+                      delete_others: bool) -> None:
+        """Push to UPDATE_BRANCH and open an auto-completing PR (approved by you, gated by the policies)."""
+        repo = self.repos[ref.path]
+        source = UPDATE_BRANCH
+        base = self.c.proj(ref.project, f"git/repositories/{repo['id']}/pullrequests")
+        prs = self.c.call("GET", base, params={"searchCriteria.sourceRefName": f"refs/heads/{source}",
+                                               "searchCriteria.status": "active"}).get("value", [])
+        current = self.branch_tip(ref, source)
+        if current and not prs:
+            # leftover branch of an earlier update: restart it from the protected branch
+            self.c.call("POST", self.c.proj(ref.project, f"git/repositories/{repo['id']}/refs"),
+                        [{"name": f"refs/heads/{source}", "oldObjectId": current, "newObjectId": ZERO}])
+        self.sync(ref, source, files, message, delete_others, base_branch=branch)
+        pr = prs[0] if prs else self.c.call("POST", base, {
+            "sourceRefName": f"refs/heads/{source}", "targetRefName": f"refs/heads/{branch}",
+            "title": f"quickstart: {message}",
+            "description": "Opened by scripts/quickstart_azure.py because the branch is protected. "
+                           "Auto-completes when the Security gate and the other policies pass."})
+        pr_id = pr["pullRequestId"]
+        try:
+            self.c.call("PUT", f"{base}/{pr_id}/reviewers/{self.me['id']}", {"vote": 10, "id": self.me["id"]})
+            self.c.call("PATCH", f"{base}/{pr_id}", {
+                "autoCompleteSetBy": {"id": self.me["id"]},
+                "completionOptions": {"deleteSourceBranch": True, "mergeStrategy": "squash",
+                                      "transitionWorkItems": False}})
+            note = "approved by you, auto-completes when the policies pass"
+        except AzureError as exc:
+            note = f"approve and complete it yourself ({exc})"
+            self.warn(f"{ref.path}: update PR !{pr_id} needs your action: {note}")
+        self.pending_prs.add(ref.path)
+        self.links.append(f"{self.c.base}/{urllib.parse.quote(ref.project)}/_git/{urllib.parse.quote(ref.repo)}"
+                          f"/pullrequest/{pr_id}  (update PR {ref.repo}: {note})")
+        self.log(f"  + update PR !{pr_id} in {ref.path} ({note})")
 
     def set_default_branch(self, ref: RepoRef) -> None:
         repo = self.repos.get(ref.path)
@@ -576,39 +687,70 @@ class Quickstart:
         return definition
 
     # ---------------------------------------------------------------- 4. permissions
-    def build_service_descriptor(self, project: str) -> str | None:
-        display = f"{project} Build Service ({self.cfg.org})"
+    def find_identity(self, display: str) -> str | None:
         try:
             found = self.c.call("GET", f"{self.c.vssps}/_apis/identities", params={
                 "searchFilter": "General", "filterValue": display, "queryMembership": "None"}).get("value", [])
         except AzureError:
             found = []
-        if found:
-            return found[0]["descriptor"]
-        project_id = (self.projects.get(project) or {}).get("id")
-        if self.instance_id and project_id:
-            # well-known form of a project-scoped build service identity
-            return f"Microsoft.TeamFoundation.ServiceIdentity;{self.instance_id}:Build:{project_id}"
-        return None
+        exact = [i for i in found if display in (i.get("providerDisplayName"), i.get("customDisplayName"))]
+        return (exact or found or [{}])[0].get("descriptor")
+
+    def job_scope_limited(self, project: str) -> bool | None:
+        """Is 'Limit job authorization scope to current project' on? None = unknown."""
+        try:
+            data = self.c.call("GET", self.c.proj(project, "build/generalsettings"))
+        except AzureError:
+            return None
+        value = data.get("enforceJobAuthScope")
+        return value if isinstance(value, bool) else None
+
+    def job_identities(self, project: str) -> list[tuple[str, str | None]]:
+        """Identities whose token the jobs of `project` run with: the project build service when the job
+        scope is limited to the project, else the Project Collection Build Service (both when unknown)."""
+        out: list[tuple[str, str | None]] = []
+        limited = self.job_scope_limited(project)
+        if limited is not False:
+            display = f"{project} Build Service ({self.cfg.org})"
+            descriptor = self.find_identity(display)
+            project_id = (self.projects.get(project) or {}).get("id")
+            if not descriptor and self.instance_id and project_id:
+                # well-known form of a project-scoped build service identity
+                descriptor = f"Microsoft.TeamFoundation.ServiceIdentity;{self.instance_id}:Build:{project_id}"
+            out.append((display, descriptor))
+        if limited is not True:
+            display = f"Project Collection Build Service ({self.cfg.org})"
+            out.append((display, self.find_identity(display)))
+        return out
 
     def grant_read(self, build_project: str, repo_ref: RepoRef) -> None:
+        """Pipelines of build_project must read repo_ref (another project): the job identity needs
+        'View project-level information' on that project AND Read on the repository - with only
+        the repository permission Git answers TF401019 (repository not found)."""
         if build_project == repo_ref.project:
             return
-        what = f"Read on {repo_ref.path} for '{build_project} Build Service ({self.cfg.org})'"
         repo, project = self.repos.get(repo_ref.path), self.projects.get(repo_ref.project)
-        if not (repo and project) or not self.doing(f"grant {what}"):
+        if not (repo and project):
+            self.doing(f"grant pipelines of {build_project} read access to {repo_ref.path}")
             return
-        descriptor = self.build_service_descriptor(build_project)
-        if not descriptor:
-            self.warn(f"could not find the build service of {build_project}: grant {what} by hand "
-                      f"(Project settings > Repositories > {repo_ref.repo} > Security)")
-            return
-        try:
-            self.c.call("POST", self.c.org(f"accesscontrolentries/{GIT_NAMESPACE}"), {
-                "token": f"repoV2/{project['id']}/{repo['id']}", "merge": True,
-                "accessControlEntries": [{"descriptor": descriptor, "allow": GIT_READ, "deny": 0}]})
-        except AzureError as exc:
-            self.warn(f"granting {what} failed ({exc}); do it by hand")
+        for display, descriptor in self.job_identities(build_project):
+            what = f"'{display}': view project {repo_ref.project} + Read on {repo_ref.path}"
+            if not self.doing(f"grant {what}"):
+                continue
+            if not descriptor:
+                self.warn(f"identity '{display}' not found: add it to the Readers group of project "
+                          f"{repo_ref.project} by hand (Project settings > Permissions > Readers > Members)")
+                continue
+            try:
+                self.c.call("POST", self.c.org(f"accesscontrolentries/{PROJECT_NAMESPACE}"), {
+                    "token": f"$PROJECT:vstfs:///Classification/TeamProject/{project['id']}", "merge": True,
+                    "accessControlEntries": [{"descriptor": descriptor, "allow": PROJECT_VIEW, "deny": 0}]})
+                self.c.call("POST", self.c.org(f"accesscontrolentries/{GIT_NAMESPACE}"), {
+                    "token": f"repoV2/{project['id']}/{repo['id']}", "merge": True,
+                    "accessControlEntries": [{"descriptor": descriptor, "allow": GIT_READ, "deny": 0}]})
+            except AzureError as exc:
+                self.warn(f"granting {what} failed ({exc}): add '{display}' to the Readers group of project "
+                          f"{repo_ref.project} by hand (Project settings > Permissions > Readers > Members)")
 
     def authorize(self, pipeline_names: list[str], repo_ref: RepoRef) -> None:
         repo, project = self.repos.get(repo_ref.path), self.projects.get(repo_ref.project)
@@ -658,7 +800,7 @@ class Quickstart:
                                       "settings": {"requiredReviewerIds": [self.me["id"]], "minimumApproverCount": 1,
                                                    "creatorVoteCounts": True,
                                                    "filenamePatterns": ["/azure-pipelines.yml"],
-                                                   "message": "Pipeline changes need Security team approval",
+                                                   "message": REVIEWER_MESSAGE,
                                                    "scope": scope}})
 
     # ---------------------------------------------------------------- 6. test PR
@@ -752,7 +894,12 @@ class Quickstart:
 
         self.log("\n[8/8] Runs")
         if cfg.queue_runs:
-            for name in [a.name for a in cfg.apps] + [f"sec-{a.name}-full" for a in cfg.apps] + ["cisd-security-selftest"]:
+            for app in cfg.apps:
+                if app.ref.path in self.pending_prs:
+                    self.log(f"  ~ {app.name}: runs by itself (CI trigger) when its update PR is merged")
+                else:
+                    self.queue(app.name)
+            for name in [f"sec-{a.name}-full" for a in cfg.apps] + ["cisd-security-selftest"]:
                 self.queue(name)
         else:
             self.log("  (disabled in the config)")
@@ -769,6 +916,279 @@ class Quickstart:
                 self.log(f"  - {w}")
         return 0
 
+# --------------------------------------------------------------------------- #
+# --destroy: remove what the quickstart created
+# --------------------------------------------------------------------------- #
+
+@dataclasses.dataclass
+class Target:
+    kind: str           # pr | policy | pipeline | ref | environment | acl | repo | project
+    label: str
+    delete: Callable[[], None]
+
+
+class Cleanup(Quickstart):
+    """Find everything the quickstart set up, show it, and delete it (only with --apply).
+
+    Always removed (identified by the names / settings the quickstart uses):
+      test and update pull requests (abandoned), the branch policies it added,
+      its pipelines (with their runs), branches test/security-gate and
+      quickstart/update, the envelope tag, the demo environments, and the
+      cross-project permissions it granted (only when they are exactly what it set).
+    Projects / repositories: only those the quickstart CREATED (.quickstart-state.json),
+      or all configured ones with --delete-repos / --delete-projects.
+    Pushed files stay in repositories that are kept.
+    """
+
+    def __init__(self, *args, delete_repos: bool = False, delete_projects: bool = False,
+                 confirm: Callable[[str], bool] | None = None, **kw):
+        super().__init__(*args, **kw)
+        self.delete_repos, self.delete_projects = delete_repos, delete_projects
+        self.confirm = confirm
+        self.targets: list[Target] = []
+
+    def add(self, kind: str, label: str, fn: Callable[[], None]) -> None:
+        self.targets.append(Target(kind, label, fn))
+
+    def definitions(self, project: str, name: str) -> list[dict]:
+        if project not in self.projects:
+            return []
+        return self.c.call("GET", self.c.proj(project, "build/definitions"),
+                           params={"name": name, "includeAllProperties": "true"}).get("value", [])
+
+    # ---------------------------------------------------------------- inventory
+    def find_pipelines(self) -> dict[str, int]:
+        cfg, sec = self.cfg, self.cfg.security
+        sec_repo = self.repos.get(sec.path, {}).get("id")
+        wanted: list[tuple[str, str, Callable[[dict], bool]]] = []
+        is_security = lambda d: str(d.get("path", "")).startswith("\\security") and (  # noqa: E731
+            not sec_repo or (d.get("repository") or {}).get("id") in (sec_repo, None))
+        for app in cfg.apps:
+            app_repo = self.repos.get(app.ref.path, {}).get("id")
+            wanted += [(app.ref.project, f"sec-{app.name}-pr", is_security),
+                       (sec.project, f"sec-{app.name}-full", is_security),
+                       (app.ref.project, app.name, lambda d, r=app_repo: (
+                           (d.get("process") or {}).get("yamlFilename") == "/azure-pipelines.yml"
+                           and (not r or (d.get("repository") or {}).get("id") == r)))]
+        wanted += [(sec.project, "cisd-security-selftest", is_security),
+                   (sec.project, "cisd-security-compliance", is_security)]
+        ids: dict[str, int] = {}
+        for project, name, ours in wanted:
+            for d in self.definitions(project, name):
+                if not ours(d):
+                    self.warn(f"pipeline {project}/{name} (id {d['id']}) was not created by the quickstart - kept")
+                    continue
+                ids[name] = d["id"]
+                self.add("pipeline", f"pipeline {project}/{name} (id {d['id']}) and its runs",
+                         lambda p=project, i=d["id"]: self.delete_pipeline(p, i))
+        return ids
+
+    def find_prs_policies_refs(self, pr_ids: set[int]) -> None:
+        for app in self.cfg.apps:
+            repo = self.repos.get(app.ref.path)
+            if not repo:
+                continue
+            base = self.c.proj(app.ref.project, f"git/repositories/{repo['id']}/pullrequests")
+            for branch in (TEST_BRANCH, UPDATE_BRANCH):
+                for pr in self.c.call("GET", base, params={"searchCriteria.sourceRefName": f"refs/heads/{branch}",
+                                                           "searchCriteria.status": "active"}).get("value", []):
+                    self.add("pr", f"abandon pull request !{pr['pullRequestId']} in {app.ref.path} ({branch})",
+                             lambda b=base, i=pr["pullRequestId"]: self.c.call("PATCH", f"{b}/{i}", {"status": "abandoned"}))
+                tip = self.branch_tip(app.ref, branch)
+                if tip:
+                    self.add("ref", f"branch {app.ref.path}@{branch}",
+                             lambda r=app.ref, n=f"refs/heads/{branch}", t=tip: self.delete_ref(r, n, t))
+            policies = self.c.call("GET", self.c.proj(app.ref.project, "git/policy/configurations"),
+                                   params={"repositoryId": repo["id"], "refName": "refs/heads/main"}).get("value", [])
+            for pol in policies:
+                st = pol.get("settings") or {}
+                kind = (pol.get("type") or {}).get("id")
+                ours = (kind == BUILD_POLICY and (st.get("buildDefinitionId") in pr_ids or st.get("displayName") == "Security gate")) \
+                    or (kind == REVIEWER_POLICY and st.get("filenamePatterns") == ["/azure-pipelines.yml"]
+                        and st.get("message") == REVIEWER_MESSAGE)
+                if ours:
+                    what = "Build Validation 'Security gate'" if kind == BUILD_POLICY else "required reviewer on /azure-pipelines.yml"
+                    self.add("policy", f"branch policy {what} on {app.ref.path}@main",
+                             lambda p=app.ref.project, i=pol["id"]: self.c.call(
+                                 "DELETE", self.c.proj(p, f"policy/configurations/{i}")))
+        sec = self.cfg.security
+        if sec.path in self.repos:
+            repo = self.repos[sec.path]
+            refs = self.c.call("GET", self.c.proj(sec.project, f"git/repositories/{repo['id']}/refs"),
+                               params={"filter": f"tags/{self.cfg.tag}"}).get("value", [])
+            for r in refs:
+                if r["name"] == f"refs/tags/{self.cfg.tag}":
+                    self.add("ref", f"tag {self.cfg.tag} of {sec.path}",
+                             lambda n=r["name"], t=r["objectId"]: self.delete_ref(sec, n, t))
+
+    def find_environments(self) -> None:
+        for app in self.cfg.apps:
+            if not app.image or app.ref.project not in self.projects:
+                continue
+            name = f"{app.name}-dev"
+            envs = self.c.call("GET", self.c.proj(app.ref.project, "distributedtask/environments"), api=PREVIEW,
+                               params={"name": name}).get("value", [])
+            for env in envs:
+                if env.get("name") == name:
+                    self.add("environment", f"environment {app.ref.project}/{name}",
+                             lambda p=app.ref.project, i=env["id"]: self.c.call(
+                                 "DELETE", self.c.proj(p, f"distributedtask/environments/{i}"), api=PREVIEW))
+
+    def find_acl(self) -> None:
+        seen = set()
+        for app in self.cfg.apps:
+            for build_project, ref in ((app.ref.project, self.cfg.security), (self.cfg.security.project, app.ref)):
+                project, repo = self.projects.get(ref.project), self.repos.get(ref.path)
+                if build_project == ref.project or not project or (build_project, ref.path) in seen:
+                    continue
+                seen.add((build_project, ref.path))
+                displays = [f"{build_project} Build Service ({self.cfg.org})",
+                            f"Project Collection Build Service ({self.cfg.org})"]
+                tokens = [(PROJECT_NAMESPACE, f"$PROJECT:vstfs:///Classification/TeamProject/{project['id']}",
+                           PROJECT_VIEW, f"view project {ref.project}")]
+                if repo:
+                    tokens.append((GIT_NAMESPACE, f"repoV2/{project['id']}/{repo['id']}", GIT_READ, f"Read on {ref.path}"))
+                for display in displays:
+                    descriptor = self.find_identity(display)
+                    if not descriptor:
+                        continue
+                    for ns, token, bit, what in tokens:
+                        ace = self.ace(ns, token, descriptor)
+                        if ace is None:
+                            continue
+                        if ace == (bit, 0):
+                            self.add("acl", f"permission '{display}': {what}",
+                                     lambda n=ns, t=token, d=descriptor: self.c.call(
+                                         "DELETE", self.c.org(f"accesscontrolentries/{n}"),
+                                         params={"token": t, "descriptors": d}))
+                        else:
+                            self.warn(f"'{display}' has other permissions on {what.split(' on ')[-1]} "
+                                      f"(allow={ace[0]}, deny={ace[1]}) - kept, review it by hand")
+
+    def ace(self, namespace: str, token: str, descriptor: str) -> tuple[int, int] | None:
+        acls = self.c.call("GET", self.c.org(f"accesscontrollists/{namespace}"),
+                           params={"token": token, "descriptors": descriptor}).get("value", [])
+        for acl in acls:
+            entry = (acl.get("acesDictionary") or {}).get(descriptor)
+            if entry:
+                return int(entry.get("allow", 0)), int(entry.get("deny", 0))
+        return None
+
+    def find_repos_projects(self) -> None:
+        cfg = self.cfg
+        doomed_projects = [p for p in cfg.projects if p in self.projects
+                           and (self.delete_projects or p in self.state.projects)]
+        for ref in [cfg.security] + [a.ref for a in cfg.apps]:
+            if ref.path in self.repos and ref.project not in doomed_projects \
+                    and (self.delete_repos or ref.path in self.state.repos):
+                self.add("repo", f"repository {ref.path} (recycle bin, restorable for 30 days)",
+                         lambda r=ref: self.delete_repo(r))
+        for name in doomed_projects:
+            self.add("project", f"PROJECT {name} with everything in it (restorable for 28 days)",
+                     lambda n=name: self.delete_project(n))
+        kept = [p for p in cfg.projects if p in self.projects and p not in doomed_projects]
+        if kept:
+            self.log(f"  (kept: project(s) {', '.join(kept)} existed before the quickstart; use --delete-projects to remove)")
+        kept_repos = [r.path for r in [cfg.security] + [a.ref for a in cfg.apps] if r.path in self.repos
+                      and r.project not in doomed_projects and not (self.delete_repos or r.path in self.state.repos)]
+        if kept_repos:
+            self.log(f"  (kept: repositories {', '.join(kept_repos)} with their files; use --delete-repos to remove)")
+
+    # ---------------------------------------------------------------- actions
+    def delete_ref(self, ref: RepoRef, name: str, tip: str) -> None:
+        repo = self.repos[ref.path]
+        self.c.call("POST", self.c.proj(ref.project, f"git/repositories/{repo['id']}/refs"),
+                    [{"name": name, "oldObjectId": tip, "newObjectId": ZERO}])
+
+    def delete_pipeline(self, project: str, definition_id: int) -> None:
+        url = self.c.proj(project, f"build/definitions/{definition_id}")
+        try:
+            self.c.call("DELETE", url)
+        except AzureError as exc:
+            if "retain" not in str(exc).lower():
+                raise
+            # runs kept by retention leases block the deletion: release them first
+            leases = self.c.call("GET", self.c.proj(project, "build/retention/leases"), api=PREVIEW,
+                                 params={"definitionId": definition_id}).get("value", [])
+            if leases:
+                self.c.call("DELETE", self.c.proj(project, "build/retention/leases"), api=PREVIEW,
+                            params={"ids": ",".join(str(x["leaseId"]) for x in leases)})
+            self.c.call("DELETE", url)
+
+    def delete_repo(self, ref: RepoRef) -> None:
+        self.c.call("DELETE", self.c.proj(ref.project, f"git/repositories/{self.repos[ref.path]['id']}"))
+        self.state.remove("repo", ref.path)
+
+    def delete_project(self, name: str) -> None:
+        op = self.c.call("DELETE", self.c.org(f"projects/{self.projects[name]['id']}"))
+        for _ in range(60):
+            status = self.c.call("GET", self.c.org(f"operations/{op['id']}")).get("status") if op.get("id") else "succeeded"
+            if status == "succeeded":
+                break
+            if status in ("failed", "cancelled"):
+                raise AzureError(0, f"deleting project {name} {status}")
+            self.sleep(2)
+        self.state.remove("project", name)
+        for r in [r for r in self.state.repos if r.startswith(name + "/")]:
+            self.state.remove("repo", r)
+
+    # ---------------------------------------------------------------- run
+    def run(self) -> int:
+        cfg = self.cfg
+        self.log(f"Mode: DESTROY {'(APPLY)' if self.apply else '- PREVIEW (read-only, add --apply to delete)'}")
+        self.connect()
+        self.log("\nLooking for what the quickstart set up...")
+        for name in cfg.projects:
+            project = self.get_or_none(self.c.org(f"projects/{urllib.parse.quote(name)}"))
+            if project:
+                self.projects[name] = project
+        for ref in [cfg.security] + [a.ref for a in cfg.apps]:
+            if ref.project in self.projects:
+                repo = self.get_or_none(self.c.proj(ref.project, f"git/repositories/{urllib.parse.quote(ref.repo)}"))
+                if repo:
+                    self.repos[ref.path] = repo
+        pipeline_ids = self.find_pipelines()
+        pr_gate_ids = {i for n, i in pipeline_ids.items() if n.endswith("-pr")}
+        self.find_prs_policies_refs(pr_gate_ids)
+        self.find_environments()
+        self.find_acl()
+        self.find_repos_projects()
+
+        order = ["pr", "policy", "pipeline", "ref", "environment", "acl", "repo", "project"]
+        self.targets.sort(key=lambda t: order.index(t.kind))
+        if not self.targets:
+            self.log("\nNothing to delete.")
+            return 0
+        self.log(f"\n{'Deleting' if self.apply else 'Would delete'} ({len(self.targets)}):")
+        for t in self.targets:
+            self.log(f"  - {t.label}")
+        if not self.apply:
+            self.log("\nPreview only. Run again with --apply to delete.")
+            return 0
+        if self.confirm and not self.confirm(cfg.org):
+            self.log("Cancelled, nothing deleted.")
+            return 1
+        self.log("")
+        failed = 0
+        for t in self.targets:
+            try:
+                t.delete()
+                self.log(f"  - deleted: {t.label}")
+            except AzureError as exc:
+                failed += 1
+                self.warn(f"could not delete {t.label}: {exc}")
+        self.log(f"\nDone: {len(self.targets) - failed} deleted, {failed} failed.")
+        if self.warnings:
+            self.log("\nWarnings:")
+            for w in self.warnings:
+                self.log(f"  - {w}")
+        return 1 if failed else 0
+
+
+def ask_confirmation(org: str) -> bool:
+    answer = input(f"\nThis DELETES the items above. Type the organisation name ({org}) to continue: ")
+    return answer.strip() == org
+
 
 def read_pat() -> str:
     pat = os.environ.get("AZURE_DEVOPS_EXT_PAT", "").strip()
@@ -784,7 +1204,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--config", type=Path, default=ROOT / "quickstart" / "azure-demo.yaml")
     ap.add_argument("--apply", action="store_true", help="make the changes (default: preview only)")
     ap.add_argument("--show-pipeline", metavar="APP", help="print the azure-pipelines.yml generated for APP and exit")
+    ap.add_argument("--destroy", action="store_true",
+                    help="remove what the quickstart set up (preview; with --apply: delete). See Cleanup.")
+    ap.add_argument("--delete-repos", action="store_true",
+                    help="with --destroy: also delete configured repositories that existed before the quickstart")
+    ap.add_argument("--delete-projects", action="store_true",
+                    help="with --destroy: also delete configured projects that existed before the quickstart")
+    ap.add_argument("--yes", action="store_true", help="with --destroy --apply: do not ask for confirmation")
     args = ap.parse_args(argv)
+    if (args.delete_repos or args.delete_projects or args.yes) and not args.destroy:
+        ap.error("--delete-repos, --delete-projects and --yes only apply to --destroy")
     try:
         cfg = load_config(args.config)
     except (OSError, ValueError, yaml.YAMLError) as exc:
@@ -797,8 +1226,14 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print(app_pipeline(cfg, app))
         return 0
+    state = State(state_path(args.config))
     try:
-        return Quickstart(cfg, Client(cfg.org, read_pat()), args.apply).run()
+        client = Client(cfg.org, read_pat())
+        if args.destroy:
+            return Cleanup(cfg, client, args.apply, state=state, delete_repos=args.delete_repos,
+                           delete_projects=args.delete_projects,
+                           confirm=None if args.yes else ask_confirmation).run()
+        return Quickstart(cfg, client, args.apply, state=state).run()
     except AzureError as exc:
         print(f"\nERROR: {exc}", file=sys.stderr)
         if exc.status in (401, 403):

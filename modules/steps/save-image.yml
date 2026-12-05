@@ -4,9 +4,13 @@
 # the envelope scans (no registry needed). Set `imageArtifact` in your
 # azure-pipelines.yml to the same artifact name (default: image).
 #
-#   - template: modules/steps/save-image.yml@security
+#   - template: /modules/steps/save-image.yml@security
 #     parameters:
 #       imageRef: myapp:$(Build.BuildId)
+#
+# The leading "/" is REQUIRED: your stages are expanded inside
+# templates/envelope.yml, so a relative path would be resolved from templates/
+# ("File /templates/modules/steps/save-image.yml not found").
 #
 # Deploy the same tarball later (docker load + docker push in a deploy stage):
 # that is the image that was scanned. The script is inline on purpose: no

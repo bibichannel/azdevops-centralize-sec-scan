@@ -43,11 +43,15 @@ class FakeAzure:
         self.commits: dict[str, dict[str, str]] = {}               # repo id -> ref -> commit
         self.defs: list[dict] = []
         self.acl: list[dict] = []
+        self.aces: dict[tuple[str, str], dict[str, tuple[int, int]]] = {}
+        self.environments: list[dict] = []
         self.permissions: list[tuple[str, str, list[int]]] = []
         self.policies: list[dict] = []
         self.prs: list[dict] = []
         self.runs: list[tuple[str, int]] = []
         self.writes = 0
+        self.protect = True
+        self.job_scope: dict[str, bool] = {}
         for p in projects:
             self._create_project(p)
 
@@ -84,18 +88,19 @@ class FakeAzure:
         if method != "GET":
             self.writes += 1
         if url.startswith(self.vssps):
-            return {"value": [{"descriptor": f"svc;{params['filterValue']}"}]}
+            return {"value": [{"descriptor": f"other;{params['filterValue']}", "providerDisplayName": "someone else"},
+                              {"descriptor": f"svc;{params['filterValue']}", "providerDisplayName": params["filterValue"]}]}
         path = urllib.parse.unquote(url[len(self.base) + 1:])
         m = re.match(r"^(?:(?P<project>[^/]+)/)?_apis/(?P<rest>.*)$", path)
         project_name, rest = m.group("project"), m.group("rest")
         if project_name is None:
-            return self.org_call(method, rest, body)
+            return self.org_call(method, rest, body, params)
         project = self.projects.get(project_name)
         if not project:
             raise qs.AzureError(404, f"project {project_name}")
         return self.project_call(method, project, rest, body, params)
 
-    def org_call(self, method, rest, body):
+    def org_call(self, method, rest, body, params):
         if rest == "connectionData":
             return {"authenticatedUser": {"id": "me-id", "providerDisplayName": "Trung"}, "instanceId": "inst"}
         if rest == "process/processes":
@@ -105,14 +110,37 @@ class FakeAzure:
             return {"id": "op-1"}
         if rest.startswith("operations/"):
             return {"status": "succeeded"}
+        if rest.startswith("projects/") and method == "DELETE":
+            pid = rest.split("/", 1)[1]
+            name = next(n for n, p in self.projects.items() if p["id"] == pid)
+            del self.projects[name]
+            for rid in [r for r, repo in self.repos.items() if repo["project"]["id"] == pid]:
+                del self.repos[rid]
+            self.defs = [d for d in self.defs if d["project"] != name]
+            return {"id": "op-del"}
         if rest.startswith("projects/"):
             p = self.projects.get(rest.split("/", 1)[1])
             if not p:
                 raise qs.AzureError(404, rest)
             return p
+        if rest.startswith("accesscontrolentries/") and method == "DELETE":
+            ns = rest.split("/", 1)[1]
+            self.aces.get((ns, params["token"]), {}).pop(params["descriptors"], None)
+            return True
         if rest.startswith("accesscontrolentries/"):
             self.acl.append(body)
+            ns = rest.split("/", 1)[1]
+            for e in body["accessControlEntries"]:
+                allow, deny = self.aces.setdefault((ns, body["token"]), {}).get(e["descriptor"], (0, 0))
+                self.aces[(ns, body["token"])][e["descriptor"]] = (allow | e["allow"], deny | e["deny"])
             return {}
+        if rest.startswith("accesscontrollists/"):
+            ns = rest.split("/", 1)[1]
+            entry = self.aces.get((ns, params["token"]), {}).get(params["descriptors"])
+            if not entry:
+                return {"value": []}
+            return {"value": [{"token": params["token"], "acesDictionary": {
+                params["descriptors"]: {"descriptor": params["descriptors"], "allow": entry[0], "deny": entry[1]}}}]}
         raise AssertionError(f"unexpected org call {method} {rest}")
 
     def project_call(self, method, project, rest, body, params):
@@ -124,8 +152,24 @@ class FakeAzure:
             if not repo:
                 raise qs.AzureError(404, rest)
             return self.repo_call(method, repo, m.group("sub") or "", body, params)
+        if rest == "build/generalsettings":
+            return {"enforceJobAuthScope": self.job_scope.get(project["name"], True)}
         if rest == "distributedtask/queues":
             return {"value": [{"id": 7, "name": "Azure Pipelines"}]}
+        m3 = re.match(r"^build/definitions/(\d+)$", rest)
+        if m3 and method == "DELETE":
+            self.defs = [d for d in self.defs if d["id"] != int(m3.group(1))]
+            return {}
+        m4 = re.match(r"^policy/configurations/(\d+)$", rest)
+        if m4 and method == "DELETE":
+            self.policies = [p for p in self.policies if p["id"] != int(m4.group(1))]
+            return {}
+        if rest == "distributedtask/environments":
+            return {"value": [e for e in self.environments if e["project"] == project["name"] and e["name"] == params["name"]]}
+        m5 = re.match(r"^distributedtask/environments/(\d+)$", rest)
+        if m5 and method == "DELETE":
+            self.environments = [e for e in self.environments if e["id"] != int(m5.group(1))]
+            return {}
         if rest == "build/definitions":
             if method == "GET":
                 return {"value": [d for d in self.defs if d["project"] == project["name"] and d["name"] == params["name"]]}
@@ -138,6 +182,8 @@ class FakeAzure:
         if rest == "git/policy/configurations":
             return {"value": [p for p in self.policies if p["settings"]["scope"][0]["repositoryId"] == params["repositoryId"]]}
         if rest == "policy/configurations":
+            body = {**body, "id": len(self.policies) + 100 + self.n}
+            self.n += 1
             self.policies.append(body)
             return body
         m2 = re.match(r"^pipelines/(\d+)/runs$", rest)
@@ -150,6 +196,9 @@ class FakeAzure:
         rid = repo["id"]
         if sub == "" and method == "GET":
             return repo
+        if sub == "" and method == "DELETE":
+            del self.repos[rid]
+            return {}
         if sub == "" and method == "PATCH":
             repo["defaultBranch"] = body["defaultBranch"]
             return repo
@@ -159,7 +208,11 @@ class FakeAzure:
         if sub == "refs" and method == "POST":
             for u in body:
                 assert self.commits[rid].get(u["name"], qs.ZERO) == u["oldObjectId"], "stale ref update"
-                self.commits[rid][u["name"]] = u["newObjectId"]
+                if u["newObjectId"] == qs.ZERO:
+                    del self.commits[rid][u["name"]]
+                    self.trees[rid].pop(u["name"], None)
+                else:
+                    self.commits[rid][u["name"]] = u["newObjectId"]
             return {"value": body}
         if sub == "items":
             files = self.trees[rid][f"refs/heads/{params['versionDescriptor.version']}"]
@@ -167,6 +220,9 @@ class FakeAzure:
                     [{"path": p, "objectId": qs.blob_sha(c), "gitObjectType": "blob"} for p, c in files.items()]}
         if sub == "pushes":
             ref = body["refUpdates"][0]
+            if self.protect and ref["name"] == "refs/heads/main" and any(
+                    p["settings"]["scope"][0]["repositoryId"] == rid for p in self.policies):
+                raise qs.AzureError(403, "TF402455: Pushes to this branch are not permitted; you must use a pull request")
             assert self.commits[rid].get(ref["name"], qs.ZERO) == ref["oldObjectId"], "stale push"
             commit = body["commits"][0]
             parent_ref = ref["name"] if ref["oldObjectId"] != qs.ZERO else None
@@ -186,9 +242,19 @@ class FakeAzure:
             self.n += 1
             self.commits[rid][ref["name"]] = cid
             return {"commits": [{"commitId": cid}]}
+        m = re.match(r"^pullrequests/(\d+)(/reviewers/(.+))?$", sub)
+        if m:
+            pr = self.prs[int(m.group(1)) - 1]
+            if m.group(3):
+                pr["vote"] = body["vote"]
+            else:
+                pr.update(body)
+            return pr
         if sub == "pullrequests":
             if method == "GET":
-                return {"value": [p for p in self.prs if p["repo"] == rid]}
+                src = params.get("searchCriteria.sourceRefName")
+                return {"value": [p for p in self.prs if p["repo"] == rid and p["sourceRefName"] == src
+                                  and p.get("status", "active") == "active"]}
             pr = {**body, "repo": rid, "pullRequestId": len(self.prs) + 1}
             self.prs.append(pr)
             return pr
@@ -305,10 +371,12 @@ class TestFlow(unittest.TestCase):
         self.assertEqual(len(self.fake.defs), 8)
 
     def test_permissions(self):
-        grants = sorted(a["accessControlEntries"][0]["descriptor"] for a in self.fake.acl)
-        self.assertEqual(grants, [f"svc;commercial-web-app Build Service ({ORG})",
-                                  f"svc;security-centralization Build Service ({ORG})"])
-        self.assertTrue(all(a["accessControlEntries"][0]["allow"] == qs.GIT_READ for a in self.fake.acl))
+        grants = sorted((a["token"].split(":")[0].split("/")[0], a["accessControlEntries"][0]["descriptor"],
+                         a["accessControlEntries"][0]["allow"]) for a in self.fake.acl)
+        cwa, sc = f"svc;commercial-web-app Build Service ({ORG})", f"svc;security-centralization Build Service ({ORG})"
+        # project-level "View project-level information" + repository Read, for each direction
+        self.assertEqual(grants, sorted([("$PROJECT", cwa, qs.PROJECT_VIEW), ("repoV2", cwa, qs.GIT_READ),
+                                         ("$PROJECT", sc, qs.PROJECT_VIEW), ("repoV2", sc, qs.GIT_READ)]))
         self.assertGreaterEqual(len(self.fake.permissions), 4)
 
     def test_policies_prs_and_runs(self):
@@ -331,6 +399,139 @@ class TestFlow(unittest.TestCase):
         # only idempotent writes remain: ACL merge + pipeline permissions
         self.assertNotIn("push", "\n".join(l for l in out.splitlines() if l.startswith("  + ")))
         self.assertLess(self.fake.writes - writes, 12)
+
+
+class TestJobScope(unittest.TestCase):
+    def test_collection_build_service_when_job_scope_not_limited(self):
+        fake = FakeAzure(projects=["security-centralization", "commercial-web-app"])
+        fake.job_scope["security-centralization"] = False
+        cfg = config()
+        cfg.queue_runs = cfg.test_pull_requests = False
+        self.assertEqual(run(fake, cfg=cfg)[0], 0)
+        who = {(a["token"].split("/")[0], a["accessControlEntries"][0]["descriptor"]) for a in fake.acl}
+        self.assertIn(("repoV2", f"svc;Project Collection Build Service ({ORG})"), who)
+        self.assertNotIn(("repoV2", f"svc;security-centralization Build Service ({ORG})"), who)
+        self.assertIn(("repoV2", f"svc;commercial-web-app Build Service ({ORG})"), who)
+
+
+class TestProtectedBranch(unittest.TestCase):
+    def test_rerun_after_a_change_goes_through_an_auto_completing_pr(self):
+        fake = FakeAzure()
+        cfg = config()
+        cfg.queue_runs = False
+        self.assertEqual(run(fake, cfg=cfg)[0], 0)
+        original = qs.app_pipeline
+        try:
+            qs.app_pipeline = lambda c, a: original(c, a) + "# changed\n"
+            code, out, q = run(fake, cfg=config())
+        finally:
+            qs.app_pipeline = original
+        self.assertEqual(code, 0, out)
+        self.assertIn("protected by branch policies", out)
+        update = [p for p in fake.prs if p["sourceRefName"] == f"refs/heads/{qs.UPDATE_BRANCH}"]
+        self.assertEqual(len(update), 2)
+        self.assertTrue(all(p["vote"] == 10 and p["autoCompleteSetBy"]["id"] == "me-id" for p in update))
+        branch = fake.files("commercial-web-app", "app-01", qs.UPDATE_BRANCH)
+        self.assertTrue(branch["/azure-pipelines.yml"].endswith(b"# changed\n"))
+        self.assertNotIn(b"# changed", fake.files("commercial-web-app", "app-01")["/azure-pipelines.yml"])
+        self.assertIn("runs by itself (CI trigger) when its update PR is merged", out)
+        names = {d["name"]: d["id"] for d in fake.defs}
+        queued = {i for _, i in fake.runs}
+        self.assertNotIn(names["app-01"], queued)
+        self.assertIn(names["sec-app-01-full"], queued)
+
+
+class TestDestroy(unittest.TestCase):
+    def setup_org(self, projects=(), state_path=None):
+        fake = FakeAzure(projects=projects)
+        cfg = config()
+        cfg.queue_runs = False
+        state = qs.State(state_path)
+        lines = []
+        self.assertEqual(qs.Quickstart(cfg, fake, True, out=lines.append, sleep=lambda s: None, state=state).run(), 0)
+        fake.environments.append({"id": 1, "name": "app-01-dev", "project": "commercial-web-app"})
+        fake.environments.append({"id": 2, "name": "prod", "project": "commercial-web-app"})
+        return fake, cfg, state
+
+    def destroy(self, fake, cfg, state, apply=True, confirm=lambda org: True, **kw):
+        lines = []
+        c = qs.Cleanup(cfg, fake, apply, out=lines.append, sleep=lambda s: None, state=state, confirm=confirm, **kw)
+        return c.run(), "\n".join(lines), c
+
+    def test_preview_deletes_nothing(self):
+        fake, cfg, state = self.setup_org(projects=["security-centralization", "commercial-web-app"])
+        writes = fake.writes
+        code, out, _ = self.destroy(fake, cfg, state, apply=False)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(fake.writes, writes)
+        self.assertIn("Would delete", out)
+        self.assertIn("pipeline commercial-web-app/sec-app-01-pr", out)
+
+    def test_destroy_keeps_pre_existing_projects_and_repos(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            sp = Path(d) / ".quickstart-state.json"
+            fake, cfg, state = self.setup_org(projects=["security-centralization", "commercial-web-app"], state_path=sp)
+            # app-01 / app-02 repos were created by the quickstart, the projects existed
+            self.assertEqual(sorted(qs.State(sp).repos), ["commercial-web-app/app-01", "security-centralization/app-02"])
+            code, out, c = self.destroy(fake, cfg, state)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(fake.defs, [])
+            self.assertEqual(fake.policies, [])
+            self.assertTrue(all(p["status"] == "abandoned" for p in fake.prs))
+            self.assertEqual([e["name"] for e in fake.environments], ["prod"])          # only the demo one
+            self.assertTrue(all(not v for v in fake.aces.values()))                   # permissions removed
+            self.assertEqual(set(fake.projects), {"security-centralization", "commercial-web-app"})
+            self.assertIsNotNone(fake.repo_by_name("security-centralization", "security-centralization"))
+            self.assertIsNone(fake.repo_by_name("commercial-web-app", "app-01"))       # created -> deleted
+            sec = fake.repo_by_name("security-centralization", "security-centralization")
+            self.assertNotIn("refs/tags/v2", fake.commits[sec["id"]])
+            self.assertFalse(sp.exists())                                             # state emptied
+            self.assertIn("kept: project(s)", out)
+            # second destroy: nothing left
+            code, out, _ = self.destroy(fake, cfg, qs.State(sp))
+            self.assertIn("Nothing to delete", out)
+
+    def test_created_projects_are_deleted(self):
+        fake, cfg, state = self.setup_org()          # quickstart created both projects
+        self.assertEqual(sorted(state.projects), ["commercial-web-app", "security-centralization"])
+        code, out, _ = self.destroy(fake, cfg, state)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(fake.projects, {})
+        self.assertIn("PROJECT security-centralization", out)
+
+    def test_flags_extend_to_pre_existing(self):
+        fake, cfg, state = self.setup_org(projects=["security-centralization", "commercial-web-app"])
+        state.repos.clear()
+        code, out, _ = self.destroy(fake, cfg, state, delete_repos=True)
+        self.assertEqual(code, 0, out)
+        self.assertIsNone(fake.repo_by_name("security-centralization", "app-02"))
+        code, out, _ = self.destroy(fake, cfg, state, delete_projects=True)
+        self.assertEqual(fake.projects, {})
+
+    def test_cancelled_confirmation_deletes_nothing(self):
+        fake, cfg, state = self.setup_org(projects=["security-centralization", "commercial-web-app"])
+        writes = fake.writes
+        code, out, _ = self.destroy(fake, cfg, state, confirm=lambda org: False)
+        self.assertEqual(code, 1)
+        self.assertEqual(fake.writes, writes)
+
+    def test_foreign_pipeline_with_same_name_is_kept(self):
+        fake, cfg, state = self.setup_org(projects=["security-centralization", "commercial-web-app"])
+        foreign = next(d for d in fake.defs if d["name"] == "app-01")
+        foreign["process"] = {"type": 2, "yamlFilename": "/build/other.yml"}
+        code, out, c = self.destroy(fake, cfg, state)
+        self.assertEqual([d["name"] for d in fake.defs], ["app-01"])
+        self.assertIn("not created by the quickstart - kept", out)
+
+    def test_extra_permissions_are_kept(self):
+        fake, cfg, state = self.setup_org(projects=["security-centralization", "commercial-web-app"])
+        key = next(k for k in fake.aces if k[0] == qs.GIT_NAMESPACE)
+        descriptor = next(iter(fake.aces[key]))
+        fake.aces[key][descriptor] = (qs.GIT_READ | 4, 0)          # someone also granted Contribute
+        code, out, _ = self.destroy(fake, cfg, state)
+        self.assertEqual(fake.aces[key][descriptor], (qs.GIT_READ | 4, 0))
+        self.assertIn("has other permissions", out)
 
 
 class TestPreview(unittest.TestCase):

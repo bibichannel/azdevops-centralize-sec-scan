@@ -12,7 +12,7 @@ Nếu máy dùng `python` thay vì launcher `py`, chỉ cần thay `py` bằng `
 
 ## Cách 1: Có Python trên máy (khuyến nghị)
 
-Chỉ cần **Python ≥ 3.10** và thư viện **PyYAML**. Không cần quyền admin:
+Chỉ cần **Python ≥ 3.9** và thư viện **PyYAML**. Không cần quyền admin:
 
 1. **Cài Python** theo một trong các cách sau, tuỳ chính sách công ty:
    - Company Portal / Software Center (nếu IT có cung cấp).

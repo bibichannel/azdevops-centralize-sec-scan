@@ -19,6 +19,7 @@
 set -euo pipefail
 # shellcheck source=scripts/common.sh
 source "$SEC_DIR/scripts/common.sh"
+TOOL="${TOOL:?TOOL is set by scripts/run-tool.sh}"
 
 docker_run \
   -v "${APP_DIR}:/src:ro" \

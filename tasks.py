@@ -9,7 +9,7 @@
     python tasks.py all        # check + test + lint
 
 On Windows use the Python launcher:  py tasks.py generate
-Requirements: Python >= 3.10 and PyYAML (py -m pip install --user -r scripts/requirements.txt)
+Requirements: Python >= 3.9 and PyYAML (py -m pip install --user -r scripts/requirements.txt)
 """
 from __future__ import annotations
 
@@ -85,8 +85,8 @@ def main() -> int:
     if len(sys.argv) != 2 or sys.argv[1] not in TASKS:
         print(__doc__)
         return 2
-    if sys.version_info < (3, 10):
-        sys.exit(f"Python >= 3.10 is required (found {sys.version.split()[0]})")
+    if sys.version_info < (3, 9):
+        sys.exit(f"Python >= 3.9 is required (found {sys.version.split()[0]})")
     return TASKS[sys.argv[1]]()
 
 

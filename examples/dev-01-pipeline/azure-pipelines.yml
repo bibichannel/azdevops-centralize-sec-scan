@@ -45,7 +45,7 @@ extends:
               - script: docker build -t dev-01:$(Build.BuildId) .
                 displayName: docker build
               # Save the image for the security image stage (no registry needed)
-              - template: modules/steps/save-image.yml@security
+              - template: /modules/steps/save-image.yml@security
                 parameters:
                   imageRef: dev-01:$(Build.BuildId)
 

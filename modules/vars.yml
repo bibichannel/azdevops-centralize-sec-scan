@@ -20,10 +20,14 @@ parameters:
     values: [source, image]
 
 variables:
+  # Checkout paths are relative to $(Pipeline.Workspace) (= Agent.BuildDirectory).
+  # Do NOT use $(Build.SourcesDirectory): it is .../s with several checkout steps
+  # (source job) but the checkout path itself, .../s/sec, with a single one
+  # (image job), which gave .../s/sec/sec.
   - name: SEC_DIR
-    value: $(Build.SourcesDirectory)/sec
+    value: $(Pipeline.Workspace)/s/sec
   - name: APP_DIR
-    value: $(Build.SourcesDirectory)/app
+    value: $(Pipeline.Workspace)/s/app
   - name: REPORT_DIR
     value: $(Build.ArtifactStagingDirectory)/security-reports
   - name: IMAGE_DIR

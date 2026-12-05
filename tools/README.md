@@ -38,7 +38,8 @@ tools/<name>/
 3. Chạy tool bằng `docker_run` (trong `scripts/common.sh`) với image `$TOOL_IMAGE`. Không cài tool lúc runtime bằng `pip install` / `curl | sh`.
 4. Mount `APP_DIR` read-only nếu tool không cần ghi. Không in secret ra log.
 5. Tôn trọng `ALLOW_INLINE_SUPPRESSIONS`. Nếu tool có comment kiểu inline-ignore thì phải tắt được nó.
-7. Mọi biến môi trường plugin đọc (ngoài contract) phải được khai báo trong `TOOL_SETTINGS`. Đừng đọc biến tuỳ ý của pipeline: biến đó có thể bị pipeline của app tiêm vào.
+7. Ngay sau dòng `source .../common.sh`, khai báo `TOOL="${TOOL:?TOOL is set by scripts/run-tool.sh}"` (như `_template`): ShellCheck trên agent coi `$TOOL` là biến chưa gán nếu thiếu dòng này.
+8. Mọi biến môi trường plugin đọc (ngoài contract) phải được khai báo trong `TOOL_SETTINGS`. Đừng đọc biến tuỳ ý của pipeline: biến đó có thể bị pipeline của app tiêm vào.
 6. Tool hỗ trợ scan theo diff thì dùng `SCAN_BASELINE_SHA`, tool scan git history thì dùng `SCAN_HISTORY_RANGE`.
 
 Với format `sarif`, gate lấy severity theo thứ tự sau:
