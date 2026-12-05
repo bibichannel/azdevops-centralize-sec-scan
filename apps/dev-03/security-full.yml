@@ -3,7 +3,7 @@
 # App: dev-03 (dev-01/dev-03) - mode: full
 #
 # Scheduled FULL scan of the default branch: whole git history for secrets,
-# whole code base for diff-aware tools. Schedules apply to sec-01's main branch.
+# whole code base for diff-aware tools. Schedules apply to this repo's main branch.
 # =============================================================================
 name: sec-dev-03-full-$(Date:yyyyMMdd)$(Rev:.r)
 
@@ -28,19 +28,7 @@ extends:
   template: ../../templates/security-scan.yml
   parameters:
     mode: full
-    app:
-      name: dev-03
-      defaultBranch: main
-    tools:
-    - gitleaks
-    - semgrep
-    - trivy
-    - checkov
+    appName: dev-03
     pool:
       vmImage: ubuntu-latest
     timeoutInMinutes: 60
-    settings:
-      DIFF_AWARE: 'true'
-      ALLOW_INLINE_SUPPRESSIONS: 'false'
-      SEMGREP_RULESETS: p/python p/django
-      TRIVY_REQUIRE_MANIFEST: 'true'

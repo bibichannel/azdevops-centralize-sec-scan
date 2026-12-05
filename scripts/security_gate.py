@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Central security gate for the sec-01 security pipeline.
+"""Central security gate of the cisd-security modules.
 
 Reads the reports written by the scanner plugins (tools/<name>/), normalises
 every finding to one severity scale, applies time-boxed exceptions and decides
@@ -9,6 +9,8 @@ pass/fail according to the policy.
   policies/repos/<app>.yaml           optional per-app override
   policies/exceptions.yaml            global exceptions (can filter with `repos:`)
   policies/exceptions/<app>.yaml      optional per-app exceptions (scoped to that app)
+  policies/switches.yaml              kill switches: temporarily downgrade (audit) or
+                                      turn off a tool / rule, max 30 days, approved
 
 Report formats (TOOL_FORMAT in tools/<name>/tool.env):
   gitleaks | semgrep | trivy   dedicated parsers (richer details)
@@ -17,7 +19,8 @@ Report formats (TOOL_FORMAT in tools/<name>/tool.env):
 Design rules:
   * Fail closed: a missing/unparsable report, a scanner that exited with an
     error, or a tool without a policy entry fails the gate (even in audit mode).
-  * Thresholds and exceptions live only in sec-01, never in application repos.
+  * Thresholds, exceptions and switches live only in cisd-security, never in
+    application repos.
 
 Exit codes:
   0  gate passed (or audit mode with findings)
@@ -43,6 +46,9 @@ import yaml
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO", "UNKNOWN")
 ENFORCEMENT_VALUES = ("enforce", "audit")
 MODES = ("pr", "ci", "full")
+TARGETS = ("source", "image")
+SWITCH_ACTIONS = ("audit", "off")
+MAX_SWITCH_DAYS = 30
 FORMATS = ("gitleaks", "semgrep", "trivy", "sarif")
 TOOL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
@@ -153,6 +159,45 @@ class ExceptionRule:
         if self.package and (f.package or "").lower() != self.package.lower():
             return False
         if self.repos and _repo_basename(repo_name) not in {_repo_basename(r) for r in self.repos}:
+            return False
+        return True
+
+
+@dataclasses.dataclass
+class Switch:
+    """Kill switch (policies/switches.yaml).
+
+    action audit: matching blocking findings are reported as warnings
+                  (scope without tool = the whole app runs in audit mode)
+    action off  : with `rule` the rule's findings are ignored; without `rule`
+                  the tool is not run at all (scripts/resolve_app.py drops it)
+    Scanner errors still fail the gate: a switch never disables fail-closed.
+    """
+    index: int
+    action: str
+    reason: str
+    approved_by: str
+    expires: dt.date
+    app: str | None = None
+    tool: str | None = None
+    rule: str | None = None
+    ticket: str | None = None
+
+    @property
+    def ref(self) -> str:
+        scope = "/".join(x for x in (self.app or "*", self.tool or "*", self.rule) if x)
+        return f"switches.yaml#{self.index} {self.action} {scope} (expires {self.expires.isoformat()})"
+
+    def applies_to_app(self, app: str) -> bool:
+        return self.app is None or _repo_basename(self.app) == _repo_basename(app)
+
+    def turns_off_tool(self, tool: str) -> bool:
+        return self.action == "off" and self.tool == tool and not self.rule
+
+    def matches(self, f: "Finding") -> bool:
+        if self.tool and self.tool != f.tool:
+            return False
+        if self.rule and self.rule.lower() != f.rule_id.lower():
             return False
         return True
 
@@ -396,6 +441,76 @@ def load_exceptions(
 
     if errors:
         raise GateConfigError(f"invalid exceptions in {path}:\n  - " + "\n  - ".join(errors))
+    return active, expired
+
+
+def load_switches(
+    path: Path,
+    today: dt.date,
+    known_tools: Iterable[str] | None = None,
+    known_apps: Iterable[str] | None = None,
+) -> tuple[list[Switch], list[Switch]]:
+    """Return (active, expired) kill switches. Invalid entries raise GateConfigError."""
+    if not path.exists():
+        return [], []
+    raw = _load_yaml(path) or {}
+    entries = raw.get("switches") or []
+    if not isinstance(entries, list):
+        raise GateConfigError(f"{path}: 'switches' must be a list")
+    tools = set(known_tools) if known_tools is not None else None
+    apps = set(known_apps) if known_apps is not None else None
+    latest_allowed = today + dt.timedelta(days=MAX_SWITCH_DAYS)
+    active, expired, errors = [], [], []
+    for i, entry in enumerate(entries, start=1):
+        where = f"{path.name} entry #{i}"
+        if not isinstance(entry, dict):
+            errors.append(f"{where}: must be a mapping")
+            continue
+        unknown = set(entry) - {"app", "tool", "rule", "action", "reason", "approved_by", "expires", "ticket"}
+        if unknown:
+            errors.append(f"{where}: unknown key(s) {sorted(unknown)}")
+            continue
+        missing = [k for k in ("action", "reason", "approved_by", "expires") if entry.get(k) in (None, "")]
+        if missing:
+            errors.append(f"{where}: missing required field(s) {missing}")
+            continue
+        # YAML 1.1 reads an unquoted `off` as the boolean false
+        action = "off" if entry["action"] is False else str(entry["action"]).lower()
+        app = str(entry["app"]) if entry.get("app") else None
+        tool = str(entry["tool"]).lower() if entry.get("tool") else None
+        rule = str(entry["rule"]) if entry.get("rule") else None
+        if action not in SWITCH_ACTIONS:
+            errors.append(f"{where}: action must be one of {SWITCH_ACTIONS}")
+            continue
+        if not app and not tool:
+            errors.append(f"{where}: needs 'app' and/or 'tool' (a switch for everything is not allowed)")
+            continue
+        if rule and not tool:
+            errors.append(f"{where}: 'rule' requires 'tool'")
+            continue
+        if action == "off" and not tool:
+            errors.append(f"{where}: action 'off' needs a 'tool' - use action 'audit' for a whole app")
+            continue
+        if tool and tools is not None and tool not in tools:
+            errors.append(f"{where}: unknown tool {tool!r}")
+            continue
+        if app and apps is not None and app not in apps:
+            errors.append(f"{where}: unknown app {app!r} (not in apps/registry.yaml)")
+            continue
+        try:
+            expires = _parse_date(entry["expires"], where)
+        except GateConfigError as exc:
+            errors.append(str(exc))
+            continue
+        if expires > latest_allowed:
+            errors.append(f"{where}: expires {expires} is more than {MAX_SWITCH_DAYS} days ahead (latest allowed {latest_allowed})")
+            continue
+        sw = Switch(index=i, action=action, reason=str(entry["reason"]), approved_by=str(entry["approved_by"]),
+                    expires=expires, app=app, tool=tool, rule=rule,
+                    ticket=str(entry["ticket"]) if entry.get("ticket") else None)
+        (expired if expires < today else active).append(sw)
+    if errors:
+        raise GateConfigError(f"invalid kill switches in {path}:\n  - " + "\n  - ".join(errors))
     return active, expired
 
 
@@ -671,6 +786,8 @@ class GateResult:
     notes: list[str]
     expired_exceptions: list[ExceptionRule]
     tools_run: list[str]
+    switches: list[Switch] = dataclasses.field(default_factory=list)
+    target: str = "source"
 
 
 def classify(f: Finding, tp: ToolPolicy) -> str:
@@ -692,14 +809,28 @@ def evaluate(
     mode: str,
     repo_name: str,
     context: dict[str, Any],
+    switches: Iterable[Switch] = (),
+    target: str = "source",
 ) -> GateResult:
     """tools: {name: format} of the tools that were supposed to run, in order."""
     findings: list[Finding] = []
     tool_errors: list[str] = []
     notes: list[str] = []
     tools_run: list[str] = []
+    app_switches = [s for s in switches if s.applies_to_app(repo_name)]
+    used_switches: list[Switch] = []
+
+    def use(sw: Switch) -> Switch:
+        if sw not in used_switches:
+            used_switches.append(sw)
+        return sw
 
     for tool, fmt in tools.items():
+        off = next((s for s in app_switches if s.turns_off_tool(tool)), None)
+        if off:
+            use(off)
+            notes.append(f"{tool} is switched off by {off.ref} - not evaluated")
+            continue
         tp = policy.tools.get(tool)
         if tp is None:
             tool_errors.append(f"{tool}: no policy in security-gates.yaml - add tools.{tool} with fail_on/warn_on")
@@ -726,11 +857,22 @@ def evaluate(
 
         for f in tool_findings:
             exc = next((e for e in active_exceptions if e.matches(f, repo_name)), None)
+            rule_off = next((s for s in app_switches if s.action == "off" and s.rule and s.matches(f)), None)
             if exc:
                 f.status, f.exception_ref = "suppressed", exc.ref
+            elif rule_off:
+                f.status, f.exception_ref = "suppressed", use(rule_off).ref
             else:
                 f.status = classify(f, tp)
+                audit = next((s for s in app_switches if s.action == "audit" and s.matches(f)), None)
+                if f.status == "blocking" and audit:
+                    f.status, f.exception_ref = "warning", f"downgraded by {use(audit).ref}"
             findings.append(f)
+
+    for s in app_switches:
+        # report every switch in effect for this app, even if nothing matched
+        if s.tool is None or s.tool in tools:
+            use(s)
 
     enforcement = policy.enforcement.get(mode, "enforce")
     blocking = [f for f in findings if f.status == "blocking"]
@@ -754,6 +896,8 @@ def evaluate(
         notes=notes,
         expired_exceptions=expired_exceptions,
         tools_run=tools_run,
+        switches=used_switches,
+        target=target,
     )
 
 
@@ -802,7 +946,7 @@ def render_markdown(result: GateResult, max_rows: int) -> str:
         "| | |",
         "|---|---|",
         f"| Repository | {_md(ctx.get('repo_name', '-'))} |",
-        f"| Mode | {result.mode} ({result.enforcement}) |",
+        f"| Mode | {result.mode} ({result.enforcement}), target: {result.target} |",
         f"| Scanned | {_md(ctx.get('description', '-'))} |",
         f"| Commit | {_md(ctx.get('target_sha', '-'))} |",
         f"| Tools | {_md(', '.join(ctx.get('tools') or result.tools_run))} |",
@@ -848,10 +992,15 @@ def render_markdown(result: GateResult, max_rows: int) -> str:
         lines += [
             "### Repository-level suppression files were ignored",
             "",
-            "Suppressions must be requested as exceptions in sec-01 (`policies/exceptions*.yaml`).",
+            "Suppressions must be requested as exceptions in cisd-security (`policies/exceptions*.yaml`).",
             "",
         ]
         lines += [f"- `{_md(p)}`" for p in neutralized]
+        lines.append("")
+
+    if result.switches:
+        lines += ["### Kill switches in effect (approved by the security team)", ""]
+        lines += [f"- {_md(s.ref)} - {_md(s.reason)} (approved by {_md(s.approved_by)})" for s in result.switches]
         lines.append("")
 
     if result.expired_exceptions:
@@ -867,7 +1016,7 @@ def render_markdown(result: GateResult, max_rows: int) -> str:
     lines += [
         "---",
         "Fix the blocking findings and push again. If a finding is a false positive or an accepted risk, "
-        "request a time-boxed exception from the security team (sec-01 `policies/exceptions*.yaml`).",
+        "request a time-boxed exception from the security team (cisd-security `policies/exceptions*.yaml`).",
     ]
     return "\n".join(lines) + "\n"
 
@@ -900,11 +1049,13 @@ def emit_azure_annotations(result: GateResult, max_annotations: int, out=None) -
 
 
 def render_console(result: GateResult) -> str:
-    out = [f"Security gate: {DECISION_LABEL[result.decision]}  [mode={result.mode}, {result.enforcement}]"]
+    out = [f"Security gate ({result.target}): {DECISION_LABEL[result.decision]}  [mode={result.mode}, {result.enforcement}]"]
     for tool, c in counts_by_tool(result).items():
         out.append(f"  {tool:<10} blocking={c['blocking']:<4} warning={c['warning']:<4} info={c['info']:<4} suppressed={c['suppressed']}")
     for e in result.tool_errors:
         out.append(f"  ERROR: {e}")
+    for s in result.switches:
+        out.append(f"  SWITCH: {s.ref} - {s.reason}")
     for f in _sorted(result.findings):
         if f.status == "blocking":
             out.append(f"  BLOCK [{f.tool}] {f.severity:<8} {f.rule_id} @ {f.location} - {_details(f)}")
@@ -934,7 +1085,52 @@ def load_configuration(args: argparse.Namespace, today: dt.date):
         a, e = load_exceptions(path, policy, today, known_tools=known, scope_repo=args.repo_name or None)
         active += a
         expired += e
-    return known, policy, active, expired
+    switches: list[Switch] = []
+    if args.switches:
+        switches, _ = load_switches(args.switches, today, known_tools=known)
+    return known, policy, active, expired, switches
+
+
+def _read_float(path: Path) -> float | None:
+    try:
+        return round(float(path.read_text(encoding="utf-8").strip()), 1)
+    except (OSError, ValueError):
+        return None
+
+
+def build_metrics(result: GateResult, reports_dir: Path, tools: Iterable[str], exceptions_used: int) -> dict[str, Any]:
+    """Telemetry record written next to the reports (metrics.json).
+
+    One record per gate run: aggregate the security-reports artifacts (or the
+    compliance audit) to follow durations, decisions and switch usage."""
+    env = os.environ
+    counts = counts_by_tool(result)
+    return {
+        "schema": 1,
+        "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        "app": result.context.get("repo_name"),
+        "target": result.target,
+        "mode": result.mode,
+        "enforcement": result.enforcement,
+        "decision": result.decision,
+        "envelope_version": env.get("CISD_ENVELOPE_VERSION") or None,
+        "pipeline": {
+            "project": env.get("SYSTEM_TEAMPROJECT"),
+            "definition": env.get("BUILD_DEFINITIONNAME"),
+            "definition_id": env.get("SYSTEM_DEFINITIONID"),
+            "run_id": env.get("BUILD_BUILDID"),
+            "reason": env.get("BUILD_REASON"),
+            "stage": env.get("SYSTEM_STAGENAME"),
+        },
+        "commit": result.context.get("target_sha"),
+        "tools": {
+            t: {"duration_seconds": _read_float(reports_dir / f"{t}.duration"), **counts.get(t, {})}
+            for t in tools
+        },
+        "tool_errors": len(result.tool_errors),
+        "exceptions_applied": exceptions_used,
+        "switches": [s.ref for s in result.switches],
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -948,6 +1144,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--reports-dir", type=Path)
     ap.add_argument("--mode", choices=MODES)
     ap.add_argument("--repo-name", default="")
+    ap.add_argument("--switches", type=Path, help="policies/switches.yaml (missing file = no switches)")
+    ap.add_argument("--target", choices=TARGETS, default="source", help="what was scanned (labels the summary and metrics)")
     ap.add_argument("--today", help="override today's date (YYYY-MM-DD), for tests")
     ap.add_argument("--validate-only", action="store_true", help="only validate tools, policy and exceptions")
     args = ap.parse_args(argv)
@@ -962,7 +1160,7 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_ERROR
 
     try:
-        known, policy, active, expired = load_configuration(args, today)
+        known, policy, active, expired, switches = load_configuration(args, today)
         run_tools = _split_tools(args.tools)
         unknown = [t for t in run_tools if t not in known]
         if unknown:
@@ -981,8 +1179,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  expired: {e.ref} - {e.reason}")
         return EXIT_PASS
 
-    if not args.reports_dir or not args.mode or not run_tools:
+    if not args.reports_dir or not args.mode or args.tools is None:
         ap.error("--reports-dir, --mode and --tools are required unless --validate-only is used")
+    args.reports_dir.mkdir(parents=True, exist_ok=True)
 
     context: dict[str, Any] = {}
     ctx_file = args.reports_dir / "scan-context.json"
@@ -997,7 +1196,10 @@ def main(argv: list[str] | None = None) -> int:
         context["policy_override"] = policy.override_file
 
     tools = {t: known[t] for t in run_tools}
-    result = evaluate(args.reports_dir, policy, tools, active, expired, args.mode, repo_name, context)
+    result = evaluate(args.reports_dir, policy, tools, active, expired, args.mode, repo_name, context,
+                      switches=switches, target=args.target)
+    if not run_tools:
+        result.notes.append("no scanner enabled for this target (all switched off or none configured)")
 
     summary_md = args.reports_dir / "security-summary.md"
     summary_md.write_text(render_markdown(result, policy.max_annotations), encoding="utf-8")
@@ -1005,11 +1207,13 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps(
             {
                 "decision": result.decision,
+                "target": result.target,
                 "mode": result.mode,
                 "enforcement": result.enforcement,
                 "context": context,
                 "counts": counts_by_tool(result),
                 "tool_errors": result.tool_errors,
+                "switches": [s.ref for s in result.switches],
                 "findings": [f.to_dict() for f in _sorted(result.findings)],
             },
             indent=2,
@@ -1017,6 +1221,10 @@ def main(argv: list[str] | None = None) -> int:
         ),
         encoding="utf-8",
     )
+
+    used = sum(1 for f in result.findings if f.status == "suppressed" and f.exception_ref and not f.exception_ref.startswith("switches"))
+    (args.reports_dir / "metrics.json").write_text(
+        json.dumps(build_metrics(result, args.reports_dir, run_tools, used), indent=2), encoding="utf-8")
 
     print(render_console(result))
     if in_azure:

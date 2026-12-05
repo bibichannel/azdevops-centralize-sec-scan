@@ -1,0 +1,73 @@
+# =============================================================================
+# EXAMPLE azure-pipelines.yml of an application repository (dev-01).
+# Copy it to the ROOT of the app repo. The app team owns everything inside
+# buildStages / deployStages; the security stages are added by the envelope.
+#
+#   security_source -> build -> security_image -> deploy_dev
+# =============================================================================
+trigger:
+  branches:
+    include: [main, dev]
+
+resources:
+  repositories:
+    - repository: security            # alias required by the envelope
+      type: git
+      name: dev-01/cisd-security      # <security project>/cisd-security
+      ref: refs/tags/v2               # pinned release (docs/releasing.md)
+
+extends:
+  template: templates/envelope.yml@security
+  parameters:
+    appName: dev-01                   # name in cisd-security apps/registry.yaml
+
+    buildStages:
+      - stage: build
+        displayName: Build and test
+        jobs:
+          - job: test
+            pool:
+              vmImage: ubuntu-latest
+            steps:
+              - task: UsePythonVersion@0
+                inputs:
+                  versionSpec: '3.12'
+              - script: |
+                  pip install -r requirements.txt
+                  python -m pytest -q || echo "no tests yet"
+                displayName: Unit tests
+
+          - job: image
+            dependsOn: test
+            pool:
+              vmImage: ubuntu-latest
+            steps:
+              - script: docker build -t dev-01:$(Build.BuildId) .
+                displayName: docker build
+              # Save the image for the security image stage (no registry needed)
+              - template: modules/steps/save-image.yml@security
+                parameters:
+                  imageRef: dev-01:$(Build.BuildId)
+
+    imageArtifact: image              # artifact published by save-image.yml
+
+    deployStages:
+      - stage: deploy_dev
+        displayName: Deploy to dev
+        condition: eq(variables['Build.SourceBranch'], 'refs/heads/dev')
+        jobs:
+          - deployment: deploy
+            environment: dev-01-dev   # protect it with a Required template check
+            pool:
+              vmImage: ubuntu-latest
+            strategy:
+              runOnce:
+                deploy:
+                  steps:
+                    # Deploy the SCANNED image: load the artifact, then push / deploy it.
+                    - download: current
+                      artifact: image
+                    - script: |
+                        docker load --input "$(Pipeline.Workspace)/image/image.tar"
+                        echo "push / deploy dev-01:$(Build.BuildId) here"
+                      displayName: Deploy scanned image

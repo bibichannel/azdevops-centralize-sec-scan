@@ -1,0 +1,33 @@
+# Python + runtime resolution of the app's scan configuration. The
+# configuration (apps/registry.yaml, policies/) is fetched from the default
+# branch of cisd-security (scripts/load-config.sh); the code is the pinned
+# release. Sets APP_NAME, SCAN_MODE, SCAN_TOOLS, DEFAULT_BRANCH, IMAGE_REQUIRED,
+# CISD_SETTINGS_FILE and CISD_CONFIG_DIR for the following steps.
+parameters:
+  - name: appName
+    type: string
+  - name: target
+    type: string
+    values: [source, image]
+
+steps:
+  - task: UsePythonVersion@0
+    displayName: Use Python 3.12
+    inputs:
+      versionSpec: '3.12'
+
+  # appName comes from the calling pipeline: it is passed as an environment
+  # variable (never pasted into the script) and validated by resolve_app.py.
+  - bash: |
+      set -euo pipefail
+      source "$SEC_DIR/scripts/common.sh"
+      # --isolated: ignore PIP_* variables / pip.conf a calling pipeline could set
+      python -m pip install --isolated --disable-pip-version-check --quiet --only-binary=:all: \
+        -r "$SEC_DIR/scripts/requirements.txt"
+      bash "$SEC_DIR/scripts/load-config.sh"
+      python "$SEC_DIR/scripts/resolve_app.py" --app "$CISD_APP_NAME" --target "${{ parameters.target }}" --mode "$SCAN_MODE_REQUESTED"
+    name: resolve
+    displayName: Resolve security configuration (cisd-security)
+    env:
+      CISD_APP_NAME: ${{ parameters.appName }}
+      BUILD_REASON: $(Build.Reason)

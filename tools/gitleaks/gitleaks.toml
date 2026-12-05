@@ -3,7 +3,7 @@
 # application repository is never used.
 #
 # Requires Gitleaks >= 8.25 for the [[allowlists]] syntax.
-title = "sec-01 central gitleaks config"
+title = "cisd-security central gitleaks config"
 
 [extend]
 # Start from the built-in rule set maintained by the Gitleaks project.

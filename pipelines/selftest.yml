@@ -1,8 +1,9 @@
 # =============================================================================
-# sec-01 / Self-test - validates changes to THIS repository.
-# Add it as a Required Build Validation policy on sec-01/main so that a broken
-# gate, an invalid policy, an over-long exception, a tool without policy or
-# out-of-date generated pipelines can never be merged.
+# cisd-security / Self-test - validates changes to THIS repository.
+# Add it as a Required Build Validation policy on cisd-security/main so that a broken
+# gate, an invalid policy, an over-long exception or switch, a tool without
+# policy, a broken template reference or out-of-date generated files can never
+# be merged. Together with 2 required reviewers on main (docs/releasing.md).
 # =============================================================================
 name: sec-selftest-$(Date:yyyyMMdd)$(Rev:.r)
 
@@ -20,7 +21,7 @@ steps:
     inputs:
       versionSpec: '3.12'
 
-  - bash: python -m pip install --disable-pip-version-check --quiet -r scripts/requirements.txt
+  - bash: python -m pip install --isolated --disable-pip-version-check --quiet -r scripts/requirements.txt
     displayName: Install dependencies
 
   - bash: python tasks.py check

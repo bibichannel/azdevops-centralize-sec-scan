@@ -10,7 +10,7 @@
 #   SCAN_HISTORY_RANGE                git range "<base>..<sha>" or "none" (= full history)
 #   SCAN_BASELINE_SHA                 commit to diff against, or "none" (= full scan)
 #   ALLOW_INLINE_SUPPRESSIONS         "true" | "false"
-#   + every key under `settings:` of the app in apps/registry.yaml
+#   + the settings declared in TOOL_SETTINGS (tool.env), values from apps/registry.yaml
 #
 # Rules:
 #   * exit 0 when the scan RAN, whatever it found (the gate decides pass/fail)

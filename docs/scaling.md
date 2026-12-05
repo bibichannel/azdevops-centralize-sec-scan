@@ -1,120 +1,103 @@
-# Mở rộng: thêm app repo, thêm security tool
+# Mở rộng: thêm app, thêm tool, vận hành nhiều repo
 
-## 1. Thêm một app repo
+## 1. Thêm một app
 
-Ví dụ: onboard `dev-05`, repo trên Azure tên `orders-api`, nằm ở project `Shop`, dùng nhánh `develop`, có Terraform.
+Ví dụ: onboard `dev-05`, repo trên Azure tên `orders-api`, ở project `Shop`, có Terraform, chạy bằng container.
 
-**Bước 1 — Khai báo trong `apps/registry.yaml`:**
+**Bước 1 — `apps/registry.yaml`:**
 
 ```yaml
 apps:
-  # ...
   - name: dev-05
     repository: orders-api     # bỏ qua nếu tên repo == name
     project: Shop              # bỏ qua nếu dùng defaults.project
-    ci_branches: [develop, main]
     extra_tools: [checkov]
+    image:
+      required: true           # pipeline của app phải publish image
     settings:
       SEMGREP_RULESETS: [p/python, p/flask]
 ```
 
-**Bước 2 — Sinh pipeline và kiểm tra:**
+Team chưa có pipeline riêng? Thêm `pipeline: managed` (và `ci_branches`): Security chạy push scan thay họ cho tới khi họ chuyển sang envelope.
+
+**Bước 2 — sinh file và kiểm tra:**
 
 ```bash
-python tasks.py generate   # tạo apps/dev-05/security-{pr,ci,full}.yml
+python tasks.py generate   # apps/dev-05/security-pr.yml, security-full.yml, app-pipeline.yml
 python tasks.py check
 ```
 
-**Bước 3 — (Tuỳ chọn) Rollout mềm:** tạo `policies/repos/dev-05.yaml` với `enforcement: {pr: audit, ci: audit}` để team có 1–2 tuần dọn backlog trước khi bị chặn merge.
+**Bước 3 — (tuỳ chọn) rollout mềm:** `policies/repos/dev-05.yaml` với `enforcement: {pr: audit, ci: audit}` trong 1–2 tuần để team dọn backlog.
 
-**Bước 4 — Tạo PR vào sec-01** → `selftest` pass → merge.
+**Bước 4 — PR vào cisd-security** → `selftest` → 2 reviewer → merge. Registry và policy có hiệu lực ngay (đọc từ `main`).
 
-**Bước 5 — Onboard trên Azure DevOps:**
+**Bước 5 — onboard trên Azure DevOps:**
 
 ```bash
-python3 scripts/onboard_azure.py --org https://dev.azure.com/<org> --sec-project <project-của-sec-01> --app dev-05            # xem trước lệnh
-python3 scripts/onboard_azure.py --org https://dev.azure.com/<org> --sec-project <project-của-sec-01> --app dev-05 --apply    # thực thi
+python scripts/onboard_azure.py --org https://dev.azure.com/<org> --app dev-05 --pipeline-reviewers <nhóm security>          # xem trước
+python scripts/onboard_azure.py --org https://dev.azure.com/<org> --app dev-05 --pipeline-reviewers <nhóm security> --apply
 ```
 
-Script sẽ:
-- Tạo 3 pipeline `sec-dev-05-{pr,ci,full}` trong folder `\security\dev-05` **của project chứa app** (ở đây là `Shop`). Nếu project này khác project của sec-01, cần cấp thêm quyền đọc chéo project (xem [setup-azure-devops.md](setup-azure-devops.md#10-app-repo-nằm-ở-project-khác-với-sec-01)).
-- Gắn Build Validation (Required) vào `main` của `orders-api`.
+**Bước 6 — team app** commit `apps/dev-05/app-pipeline.yml` thành `azure-pipelines.yml`, thay phần build/deploy, tạo pipeline, bấm Permit ([for-app-teams.md](for-app-teams.md)).
 
-Các bước vẫn phải làm tay:
-- Cấp quyền Read trên repo cho build service.
-- Bấm **Permit** ở lần chạy đầu tiên.
+**Bước 7 —** Required template check trên environment / service connection của app ([required-template-check.md](required-template-check.md)), thêm project `Shop` vào `policies/compliance.yaml` nếu chưa có.
 
-Xem [setup-azure-devops.md](setup-azure-devops.md) mục 4–5.
+Compliance audit hôm sau sẽ xác nhận mọi bước, hoặc liệt kê bước còn thiếu.
 
-> Script onboarding được viết theo tài liệu `az devops` nhưng **chưa chạy với organization thật**. Hãy chạy chế độ preview trước, rồi kiểm tra lại branch policy trong UI sau lần đầu.
+> Script onboarding / audit / checks được viết theo tài liệu `az devops` và REST API nhưng **chưa chạy với organization thật**. Luôn chạy chế độ xem trước, rồi kiểm tra lại trong UI sau lần đầu.
+
+### Repo mới mà không ai báo
+
+Compliance audit liệt kê mọi repo trong các project của `policies/compliance.yaml` chưa có trong registry (`unregistered`, mức error). Onboard nó, hoặc thêm vào `ignore_repos` kèm lý do.
 
 ### Bỏ một app
 
-1. Xoá entry trong registry.
-2. Xoá `apps/<app>/`, `policies/repos/<app>.yaml` và `policies/exceptions/<app>.yaml`. Nếu còn sót, `python tasks.py check` sẽ báo file mồ côi.
-3. Trên Azure: xoá 3 pipeline và branch policy.
+1. Xoá entry trong registry, `python tasks.py generate`.
+2. Xoá `policies/repos/<app>.yaml`, `policies/exceptions/<app>.yaml` và file mồ côi trong `apps/<app>/` (`python tasks.py check` liệt kê).
+3. Trên Azure: xoá pipeline `sec-<app>-*` và branch policy. Nếu repo vẫn tồn tại, thêm nó vào `ignore_repos`.
 
-### Vì sao mỗi app có 3 file pipeline riêng?
+## 2. Cấu hình theo app
 
-Azure DevOps bắt buộc repository resource (`name:`) và `trigger` của nó phải được **viết cố định trong file YAML**, không lấy được từ biến hay template parameter. Vì vậy không thể có một pipeline duy nhất tự "biết" repo nào đã trigger nó mà vẫn giữ được trigger và Build Validation đúng cho từng repo.
+| Muốn khác nhau theo app | Đặt ở đâu | Hiệu lực |
+|---|---|---|
+| Danh sách tool | `apps/registry.yaml` (`tools` thay thế, `extra_tools` thêm vào) | Lần chạy tiếp theo |
+| Bắt buộc có image, image tools | `apps/registry.yaml` → `image` | Lần chạy tiếp theo |
+| Settings của scanner | `apps/registry.yaml` → `settings` | Lần chạy tiếp theo |
+| Ngưỡng fail/warn, enforce/audit | `policies/repos/<app>.yaml` | Lần chạy tiếp theo |
+| Exception | `policies/exceptions/<app>.yaml` | Lần chạy tiếp theo |
+| Sự cố: hạ xuống audit / tắt tool | `policies/switches.yaml` | Lần chạy tiếp theo |
+| Project, tên repo, default branch, `pipeline`, `ci_branches`, pool / timeout / lịch của pipeline security | `apps/registry.yaml` | Sau `generate` + onboard lại (nếu đổi project / pipeline) |
 
-Các file này rất mỏng (khoảng 40 dòng, chỉ chứa resource và tham số) và được **sinh tự động** từ registry. Toàn bộ logic nằm ở `templates/` và `scripts/`, nên sửa một chỗ là áp dụng cho mọi app.
-
-Lợi ích đi kèm:
-- Lịch sử run, quyền truy cập và notification tách riêng theo từng app.
-- Một app bị lỗi cấu hình không ảnh hưởng app khác.
-
-### Cấu hình theo app
-
-| Muốn khác nhau theo app | Đặt ở đâu |
-|---|---|
-| Nhánh trigger CI, default branch, project, pool, timeout, lịch full scan | `apps/registry.yaml` |
-| Danh sách tool | `apps/registry.yaml` (`tools` thay thế toàn bộ, `extra_tools` thêm vào) |
-| Build và scan container image | `apps/registry.yaml` → khối `image:` ([image-scanning.md](image-scanning.md)) |
-| Rulesets Semgrep, diff-aware, bắt buộc manifest, … | `apps/registry.yaml` → `settings` (được export thành env var cho mọi tool) |
-| Ngưỡng fail/warn, enforce/audit | `policies/repos/<app>.yaml` |
-| Exception | `policies/exceptions/<app>.yaml` (chỉ áp dụng cho app đó) |
-
-Các key `settings` chuẩn:
+Settings hợp lệ = setting chung + `TOOL_SETTINGS` của các plugin. Key khác bị generator từ chối (bắt lỗi chính tả).
 
 | Key | Mặc định | Ý nghĩa |
 |---|---|---|
-| `DIFF_AWARE` | `true` | PR và nhánh feature chỉ báo lỗi mới (cho tool hỗ trợ diff-aware, như Semgrep) |
+| `DIFF_AWARE` | `true` | PR và nhánh feature chỉ báo lỗi mới (tool hỗ trợ diff-aware, như Semgrep) |
 | `ALLOW_INLINE_SUPPRESSIONS` | `false` | Có chấp nhận `gitleaks:allow` / `nosemgrep` hay không |
-| `SEMGREP_RULESETS` | `[p/python]` | Rulesets trên registry, ví dụ `p/javascript`, `p/golang`, `p/django` |
+| `SBOM` | `true` | Sinh SBOM CycloneDX |
+| `SEMGREP_RULESETS` | `[p/python]` | Rulesets, ví dụ `p/javascript`, `p/golang`, `p/django` |
 | `TRIVY_REQUIRE_MANIFEST` | `true` | Fail nếu repo không có manifest/lock file |
+| `TRIVY_IMAGE_SCANNERS` | `vuln,secret` | Scanner của trivy-image |
+| `TRIVY_CACHE_DIR` | thư mục tạm của agent | Cache DB của Trivy |
 
-Không đặt được key trùng với biến nội bộ của pipeline (`SCAN_*`, `TOOL_*`, `APP_*`, `PATH`, …): generator sẽ báo lỗi.
+App không phải Python chỉ cần đổi settings (`SEMGREP_RULESETS: [p/javascript, p/typescript]`); Trivy tự nhận `package-lock.json`, `go.mod`, `pom.xml`, `*.csproj`, …
 
-### App không phải Python
+## 3. Thêm một security tool
 
-Pipeline không phụ thuộc ngôn ngữ, chỉ cần chỉnh settings:
+Contract đầy đủ: [tools/README.md](../tools/README.md).
 
-```yaml
-  - name: web-frontend
-    settings:
-      SEMGREP_RULESETS: [p/javascript, p/typescript, p/react]
-```
-
-Trivy tự nhận các lock file `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `go.mod`, `pom.xml`, `*.csproj`, …
-
-## 2. Thêm một security tool
-
-Xem contract đầy đủ trong [tools/README.md](../tools/README.md). Tóm tắt:
-
-1. `cp -r tools/_template tools/<tool>`, rồi điền `tool.env` (image đã pin, `TOOL_FORMAT=sarif`, các file suppress) và `run.sh`.
+1. `cp -r tools/_template tools/<tool>`, điền `tool.env` (image đã pin, `TOOL_FORMAT=sarif`, `TOOL_TARGET`, `TOOL_SUPPRESSION_FILES`, `TOOL_SETTINGS`) và `run.sh`.
 2. Thêm `tools.<tool>` (`fail_on` / `warn_on`) vào `policies/security-gates.yaml`.
-3. Bật tool cho app qua `extra_tools: [<tool>]`, hoặc thêm vào `defaults.tools` để áp dụng cho tất cả.
-4. Chạy `python tasks.py generate && python tasks.py check && python tasks.py test` → tạo PR.
+3. `python tasks.py generate` (thêm step vào `modules/generated/`), `check`, `test` → PR.
+4. Phát hành envelope mới ([releasing.md](releasing.md)): step của tool nằm trong template, nên app chỉ chạy được tool mới sau khi chuyển sang tag mới.
+5. Bật tool cho các app **đã dùng tag mới** qua `extra_tools`. Bật cho app còn dùng tag cũ thì job của họ fail với `unknown tool` (fail closed).
 
-Nếu tool xuất **SARIF**, gate tự hiểu mà **không cần viết thêm code**. Chỉ khi tool không có SARIF mới cần viết parser riêng trong `scripts/security_gate.py` (thêm vào `PARSERS` và `FORMATS`).
+Nên rollout tool mới với switch `audit` cho tool đó vài ngày, hoặc `warn_on` trước rồi mới chuyển sang `fail_on`.
 
-`tools/checkov/` là một ví dụ hoàn chỉnh của plugin SARIF.
+## 4. Vận hành khi có nhiều repo
 
-## 3. Vận hành khi có nhiều repo
-
-- **Parallel jobs:** mỗi lần scan dùng 1 parallel job trong khoảng vài phút. Với N repo, giờ cao điểm có thể phải xếp hàng. Có thể mua thêm parallel jobs hoặc dùng self-hosted pool (đặt `pool` trong `defaults`).
-- **Lịch full scan** được rải theo phút (`H` trong `full_scan_cron`) để 50 app không chạy cùng một lúc.
-- **Nâng version tool:** sửa `tools/<tool>/tool.env` → PR → `selftest`. Thay đổi áp dụng cho mọi app ngay sau khi merge. Nên thử trước với một app ở chế độ audit.
-- **Thay đổi policy chung:** ảnh hưởng tất cả app ngay lập tức. Với thay đổi chặt hơn, nên báo trước cho các team hoặc dùng `policies/repos/<app>.yaml` để rollout dần.
-- **Dashboard:** mỗi run publish `gate-result.json` (JSON chuẩn hoá). Có thể gom các file này để báo cáo xu hướng theo app hoặc theo tool.
+- **Parallel jobs:** mỗi pipeline của app thêm 1–2 job bảo mật (source, image) vài phút mỗi job. Với N repo, giờ cao điểm có thể phải xếp hàng. Mua thêm parallel jobs hoặc dùng self-hosted pool.
+- **Lịch full scan** được rải theo phút (`H` trong `full_scan_cron`).
+- **Nâng version tool:** sửa `tools/<tool>/tool.env` → PR → release mới. Thử với một app trước; nếu sau khi phát hành có false positive hàng loạt, dùng kill switch thay vì gỡ tool.
+- **Thay đổi policy chung** áp dụng cho mọi app ở lần chạy tiếp theo. Với thay đổi chặt hơn, báo trước cho các team hoặc rollout qua `policies/repos/<app>.yaml`.
+- **Telemetry:** mỗi run publish `metrics.json` (thời gian từng tool, quyết định, switch, version envelope); compliance audit tổng hợp kết quả và thời gian stage bảo mật của lần chạy gần nhất mỗi app (`compliance-report.json → telemetry`). Gom hai nguồn này để theo dõi xu hướng.

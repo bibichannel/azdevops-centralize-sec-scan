@@ -1,0 +1,87 @@
+# -----------------------------------------------------------------------------
+# Variables of every security job (source scan and image scan).
+#
+# Job-level variables win over variables defined by the calling pipeline
+# (root / stage / UI), so the values below cannot be replaced by an app team.
+# Everything that decides HOW the app is scanned is resolved at runtime from
+# apps/registry.yaml by the resolve step, not passed in here.
+# -----------------------------------------------------------------------------
+parameters:
+  - name: appRepo          # checkout alias of the application repository
+    type: string
+    default: self
+    values: [self, app]
+  - name: mode
+    type: string
+    default: auto
+    values: [auto, pr, ci, full]
+  - name: target
+    type: string
+    values: [source, image]
+
+variables:
+  - name: SEC_DIR
+    value: $(Build.SourcesDirectory)/sec
+  - name: APP_DIR
+    value: $(Build.SourcesDirectory)/app
+  - name: REPORT_DIR
+    value: $(Build.ArtifactStagingDirectory)/security-reports
+  - name: IMAGE_DIR
+    value: $(Pipeline.Workspace)/cisd-image
+  - name: SCAN_MODE_REQUESTED
+    value: ${{ parameters.mode }}
+  - name: SCAN_TARGET
+    value: ${{ parameters.target }}
+  - name: SCAN_PREPARED
+    value: 'false'
+  # Configuration (apps/registry.yaml, policies/) comes from this branch of
+  # cisd-security, code from the pinned release: see scripts/load-config.sh.
+  - name: CISD_CONFIG_REF
+    value: refs/heads/main
+  - name: CISD_CONFIG_DIR
+    value: $(Agent.TempDirectory)/cisd-config
+
+  # Branch / commit / URL of the scanned repository. resolve_app.py checks the
+  # URL against apps/registry.yaml (an app cannot claim another app's name).
+  - ${{ if eq(parameters.appRepo, 'self') }}:
+      - name: APP_REF
+        value: $(Build.SourceBranch)
+      - name: APP_VERSION
+        value: $(Build.SourceVersion)
+      - name: APP_URL
+        value: $(Build.Repository.Uri)
+  - ${{ else }}:
+      # Must be RUNTIME expressions: the macro form $(resources.repositories.app.ref)
+      # is not expanded and stays literal text.
+      - name: APP_REF
+        value: $[ resources.repositories.app.ref ]
+      - name: APP_VERSION
+        value: $[ resources.repositories.app.version ]
+      - name: APP_URL
+        value: $[ resources.repositories.app.url ]
+
+  # Neutralise environment variables a calling pipeline could set to change
+  # what our scripts and docker execute. Scanner settings are reset separately
+  # from the registry (CISD_SETTINGS_FILE, see scripts/resolve_app.py).
+  - name: BASH_ENV
+    value: ''
+  - name: ENV
+    value: ''
+  - name: LD_PRELOAD
+    value: ''
+  - name: LD_LIBRARY_PATH
+    value: ''
+  - name: PYTHONPATH
+    value: ''
+  - name: PYTHONHOME
+    value: ''
+  - name: PYTHONSTARTUP
+    value: ''
+  - name: DOCKER_HOST
+    value: ''
+  - name: DOCKER_CONFIG
+    value: ''
+  - name: DOCKER_CONTEXT
+    value: ''
+  - name: CISD_SETTINGS_FILE
+    value: ''

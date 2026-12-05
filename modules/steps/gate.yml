@@ -1,0 +1,45 @@
+# Central security gate + report publishing. Policies, exceptions and switches
+# come from CISD_CONFIG_DIR (set by the resolve step).
+parameters:
+  - name: target
+    type: string
+    values: [source, image]
+
+steps:
+  - bash: |
+      set -euo pipefail
+      source "$SEC_DIR/scripts/common.sh"
+      python "$SEC_DIR/scripts/security_gate.py" \
+        --policy "$CISD_CONFIG_DIR/policies/security-gates.yaml" \
+        --repo-policy "$CISD_CONFIG_DIR/policies/repos/$APP_NAME.yaml" \
+        --exceptions "$CISD_CONFIG_DIR/policies/exceptions.yaml" \
+        --repo-exceptions "$CISD_CONFIG_DIR/policies/exceptions/$APP_NAME.yaml" \
+        --switches "$CISD_CONFIG_DIR/policies/switches.yaml" \
+        --tools-dir "$SEC_DIR/tools" \
+        --tools "$SCAN_TOOLS" \
+        --reports-dir "$REPORT_DIR" \
+        --mode "$SCAN_MODE" \
+        --repo-name "$APP_NAME" \
+        --target "${{ parameters.target }}"
+    displayName: Security gate (${{ parameters.target }})
+    condition: and(succeededOrFailed(), eq(variables['SCAN_PREPARED'], 'true'))
+
+  # Raw reports, gate-result.json (fingerprints for exceptions), metrics.json,
+  # resolved.json, SBOM and the summary.
+  - task: PublishPipelineArtifact@1
+    displayName: Publish security reports
+    condition: always()
+    continueOnError: true
+    inputs:
+      targetPath: $(REPORT_DIR)
+      artifact: security-reports-$(System.StageName)-$(System.JobAttempt)
+
+  # SARIF for the "Scans" tab (SARIF SAST Scans Tab extension expects a build
+  # artifact named CodeAnalysisLogs; source and image jobs add to the same one).
+  - task: PublishBuildArtifacts@1
+    displayName: Publish SARIF (Scans tab)
+    condition: and(always(), eq(variables['SCAN_PREPARED'], 'true'))
+    continueOnError: true
+    inputs:
+      PathtoPublish: $(REPORT_DIR)/sarif
+      ArtifactName: CodeAnalysisLogs

@@ -1,4 +1,4 @@
-# Làm việc với sec-01 trên Windows
+# Làm việc với cisd-security trên Windows
 
 Repo không cần `make`. Mọi tác vụ đều chạy qua `tasks.py` bằng Python:
 
@@ -35,17 +35,17 @@ Trên Windows, `py tasks.py test` chạy được các test của gate và gener
 
 ## Cách 2: Không cài được Python, chạy generator trên Azure
 
-1. Tạo pipeline `sec-01-generate` từ `/pipelines/generate.yml`. Chỉ cần làm một lần.
+1. Tạo pipeline `cisd-security-generate` từ `/pipelines/generate.yml`. Chỉ cần làm một lần.
 2. Sửa `apps/registry.yaml` trên một branch (có thể sửa ngay trên web của Azure Repos hoặc GitHub), rồi push.
-3. Chạy tay `sec-01-generate` trên branch đó.
-4. Tải artifact `generated-apps`. Copy thư mục `apps/` trong đó đè vào repo, hoặc chạy `git apply generated.patch`.
+3. Chạy tay `cisd-security-generate` trên branch đó.
+4. Tải artifact `generated-apps`. Copy thư mục `apps/` và `modules/generated/` trong đó đè vào repo, hoặc chạy `git apply generated.patch`.
 5. Commit và push. Pipeline `selftest` sẽ xác nhận mọi thứ đã đồng bộ.
 
-Pipeline này không push code, nên build service không cần quyền ghi vào sec-01.
+Pipeline này không push code, nên build service không cần quyền ghi vào cisd-security.
 
 ## Lưu ý khi commit từ Windows
 
 - **Line ending:** file `.gitattributes` của repo ép mọi file về **LF**. Nếu file `.sh` hoặc `tool.env` bị lưu với CRLF, bash trên agent Linux sẽ báo lỗi `$'\r': command not found`. Nên dùng VS Code hoặc editor tôn trọng `.gitattributes` và `.editorconfig`. Nếu đã lỡ commit file CRLF, chạy `git add --renormalize .` rồi commit lại.
 - **Quyền thực thi:** Windows không có bit `+x`. Pipeline luôn gọi script bằng `bash "<file>.sh"`, nên script mới thêm từ Windows vẫn chạy được.
-- **Đường dẫn:** trong `apps/registry.yaml` luôn dùng `/`, ví dụ `dockerfile: docker/Dockerfile`, kể cả khi bạn làm việc trên Windows.
 - **Onboarding:** `scripts/onboard_azure.py` chạy được trên Windows nếu đã cài Azure CLI (`az`). Nếu không cài được `az`, làm theo các bước thủ công trong [setup-azure-devops.md](setup-azure-devops.md).
+- **Compliance audit / Required template check:** `scripts/compliance_audit.py` và `scripts/configure_checks.py` chỉ cần Python + PyYAML (không cần `az`). Trong PowerShell: `$env:AZURE_DEVOPS_EXT_PAT = "<PAT>"; py scripts\compliance_audit.py --org https://dev.azure.com/<org>`.

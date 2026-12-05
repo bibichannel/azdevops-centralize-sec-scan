@@ -1,0 +1,85 @@
+# -----------------------------------------------------------------------------
+# Security module: SOURCE scan job (secrets, SAST, dependencies, ...) + gate.
+#
+# Used by templates/envelope.yml (app pipelines, appRepo: self) and by
+# templates/security-scan.yml (security-owned pr / ci / full pipelines,
+# appRepo: app). Which tools run and with which settings is decided at
+# runtime from apps/registry.yaml (steps/resolve.yml).
+#
+# One job, one step per tool: see docs/design-decisions.md (ADR-2).
+# -----------------------------------------------------------------------------
+parameters:
+  - name: appName
+    type: string
+  - name: appRepo
+    type: string
+    default: self
+    values: [self, app]
+  - name: securityRepo     # checkout alias of cisd-security itself
+    type: string
+    default: security
+    values: [self, security]
+  - name: mode
+    type: string
+    default: auto
+    values: [auto, pr, ci, full]
+  - name: pool
+    type: object
+    default:
+      vmImage: ubuntu-latest
+  - name: timeoutInMinutes
+    type: number
+    default: 30
+
+jobs:
+  - job: security_scan
+    displayName: Security scan - source
+    pool: ${{ parameters.pool }}
+    timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
+    variables:
+      - template: vars.yml
+        parameters:
+          appRepo: ${{ parameters.appRepo }}
+          mode: ${{ parameters.mode }}
+          target: source
+    steps:
+      - checkout: ${{ parameters.securityRepo }}
+        path: s/sec
+        fetchDepth: 1
+        persistCredentials: true # load-config.sh fetches the configuration branch
+        clean: true
+
+      - checkout: ${{ parameters.appRepo }}
+        path: s/app
+        fetchDepth: 0            # history is needed for secret ranges + diff-aware SAST
+        persistCredentials: true # prepare-target.sh fetches the PR merge ref / default branch
+        clean: true
+
+      - template: steps/resolve.yml
+        parameters:
+          appName: ${{ parameters.appName }}
+          target: source
+
+      - bash: 'bash "$(SEC_DIR)/scripts/prepare-target.sh"'
+        name: prepare
+        displayName: Resolve scan target
+        env:
+          BUILD_REASON: $(Build.Reason)
+          PR_ID: $(System.PullRequest.PullRequestId)
+          PR_SOURCE_BRANCH: $(System.PullRequest.SourceBranch)
+          PR_TARGET_BRANCH: $(System.PullRequest.TargetBranch)
+          PR_SOURCE_REPO_URI: $(System.PullRequest.SourceRepositoryURI)
+
+      # One step per scanner plugin (generated from tools/), each guarded by
+      # the runtime tool list. Every step runs even if a previous one failed so
+      # developers see all problems in one run; the gate decides pass/fail.
+      - template: generated/source-tools.yml
+
+      - bash: 'bash "$(SEC_DIR)/scripts/sbom.sh" source'
+        displayName: SBOM (source, CycloneDX)
+        condition: and(succeededOrFailed(), eq(variables['SCAN_PREPARED'], 'true'), ne(variables['SCAN_MODE'], 'pr'))
+        continueOnError: true
+
+      - template: steps/gate.yml
+        parameters:
+          target: source

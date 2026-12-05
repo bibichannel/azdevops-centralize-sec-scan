@@ -7,6 +7,7 @@
 # - loads tools/<tool>/tool.env (TOOL_IMAGE, TOOL_FORMAT, ...)
 # - pulls the pinned image, runs tools/<tool>/run.sh
 # - always records the exit code in $REPORT_DIR/<tool>.status for the gate
+#   and the duration in $REPORT_DIR/<tool>.duration (telemetry, metrics.json)
 # - verifies that $REPORT_DIR/<tool>.json was written (fail closed)
 # -----------------------------------------------------------------------------
 set -euo pipefail
@@ -20,7 +21,9 @@ require_env SEC_DIR REPORT_DIR # APP_DIR / IMAGE_TAR are required by the plugins
 TOOL_DIR="$SEC_DIR/tools/$TOOL"
 [[ -f "$TOOL_DIR/run.sh" && -f "$TOOL_DIR/tool.env" ]] || die "tool '$TOOL' not found: $TOOL_DIR must contain run.sh and tool.env"
 
-trap 'write_status $? "$TOOL"' EXIT
+STARTED=$SECONDS
+trap 'rc=$?; echo "$((SECONDS - STARTED))" >"$REPORT_DIR/$TOOL.duration" 2>/dev/null || true; write_status "$rc" "$TOOL"' EXIT
+load_scan_settings
 mkdir -p "$REPORT_DIR/sarif"
 REPORT_FILE="$REPORT_DIR/$TOOL.json"
 SARIF_FILE="$REPORT_DIR/sarif/$TOOL.sarif"
@@ -30,6 +33,8 @@ set -a
 # shellcheck disable=SC1090,SC1091
 source "$TOOL_DIR/tool.env"
 set +a
+[[ "${TOOL_TARGET:-source}" == "${SCAN_TARGET:-${TOOL_TARGET:-source}}" ]] \
+  || die "tool '$TOOL' scans '${TOOL_TARGET:-source}' but this job scans '${SCAN_TARGET}'"
 require_env TOOL_IMAGE TOOL_FORMAT
 export TOOL TOOL_DIR REPORT_FILE SARIF_FILE
 

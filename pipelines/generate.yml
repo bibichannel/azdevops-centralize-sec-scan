@@ -1,12 +1,12 @@
 # =============================================================================
-# sec-01 / Generate pipelines on Azure (for machines without Python).
+# cisd-security / Generate pipelines on Azure (for machines without Python).
 #
 # Run it MANUALLY on the branch where you edited apps/registry.yaml:
-#   Pipelines -> sec-01-generate -> Run pipeline -> choose the branch.
+#   Pipelines -> cisd-security-generate -> Run pipeline -> choose the branch.
 # It validates everything and publishes the artifact "generated-apps":
-#   apps/                    the regenerated per-app pipeline files
+#   apps/ + modules/generated/  the regenerated files
 #   generated.patch          the same change as a git patch (git apply generated.patch)
-# Download it, copy apps/ into your working copy (or apply the patch), commit, push.
+# Download it, copy apps/ and modules/generated/ into your working copy (or apply the patch), commit, push.
 # Nothing is pushed by this pipeline (the build service needs no write access).
 # =============================================================================
 name: sec-generate-$(Date:yyyyMMdd)$(Rev:.r)
@@ -25,22 +25,23 @@ steps:
     inputs:
       versionSpec: '3.12'
 
-  - bash: python -m pip install --disable-pip-version-check --quiet -r scripts/requirements.txt
+  - bash: python -m pip install --isolated --disable-pip-version-check --quiet -r scripts/requirements.txt
     displayName: Install dependencies
 
   - bash: python tasks.py generate
-    displayName: Generate apps/<app>/security-*.yml
+    displayName: Generate apps/ and modules/generated/
 
   - bash: |
       set -euo pipefail
       out="$(Build.ArtifactStagingDirectory)/generated-apps"
       mkdir -p "$out"
       cp -r apps "$out/apps"
-      git add --intent-to-add apps
-      git diff -- apps > "$out/generated.patch"
+      mkdir -p "$out/modules" && cp -r modules/generated "$out/modules/generated"
+      git add --intent-to-add apps modules/generated
+      git diff -- apps modules/generated > "$out/generated.patch"
       if [[ -s "$out/generated.patch" ]]; then
-        echo "##vso[task.logissue type=warning]Generated files changed - download the 'generated-apps' artifact and commit apps/"
-        git diff --stat -- apps
+        echo "##vso[task.logissue type=warning]Generated files changed - download the 'generated-apps' artifact and commit apps/ and modules/generated/"
+        git diff --stat -- apps modules/generated
       else
         echo "Generated files are already up to date - nothing to commit."
       fi

@@ -1,0 +1,36 @@
+# =============================================================================
+# Kill switches - temporary, approved, auditable ways to stop the security
+# stages from blocking teams when something goes wrong (a scanner release with
+# false positives, a broken scanner image, a rule that floods an app).
+#
+# Prefer an EXCEPTION (policies/exceptions*.yaml) for individual findings.
+# Use a switch only for an incident, and remove it as soon as it is fixed.
+#
+#   app       limit to one app (name in apps/registry.yaml); omit = every app
+#   tool      limit to one tool; omit = every tool (only with action: audit)
+#   rule      limit to one rule id of `tool`
+#   action    audit  blocking findings in scope are reported as warnings
+#             off    with rule: the rule's findings are ignored
+#                    without rule: the tool does not run at all
+#   reason, approved_by, expires (max 30 days ahead), ticket (optional)
+#
+# A switch never turns off fail-closed: a scanner that errors still fails the
+# gate (use action: off on that tool if its image is broken).
+# Every switch in effect is shown in the gate summary and in metrics.json, and
+# the compliance audit lists them.
+#
+# Examples:
+#   - tool: semgrep
+#     rule: python.lang.security.audit.dangerous-subprocess-use
+#     action: off
+#     reason: "Rule regression in semgrep 1.168 flags every subprocess call (INC-1234)"
+#     approved_by: security-lead@example.com
+#     expires: 2026-12-20
+#
+#   - app: dev-03
+#     action: audit
+#     reason: "Hotfix release, findings tracked in SEC-77"
+#     approved_by: security-lead@example.com
+#     expires: 2026-12-10
+# =============================================================================
+switches: []

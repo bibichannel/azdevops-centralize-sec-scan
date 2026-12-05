@@ -1,0 +1,63 @@
+# -----------------------------------------------------------------------------
+# FOR APP TEAMS: add this at the end of the build job that builds your image.
+# It saves the image as a pipeline artifact that the security image stage of
+# the envelope scans (no registry needed). Set `imageArtifact` in your
+# azure-pipelines.yml to the same artifact name (default: image).
+#
+#   - template: modules/steps/save-image.yml@security
+#     parameters:
+#       imageRef: myapp:$(Build.BuildId)
+#
+# Deploy the same tarball later (docker load + docker push in a deploy stage):
+# that is the image that was scanned. The script is inline on purpose: no
+# extra checkout, so the layout of your build job does not change.
+# -----------------------------------------------------------------------------
+parameters:
+  - name: imageRef
+    type: string
+  - name: artifactName
+    type: string
+    default: image
+
+steps:
+  - bash: |
+      set -euo pipefail
+      [[ "$IMAGE_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]] || { echo "##vso[task.logissue type=error]invalid image reference '$IMAGE_REF'"; exit 1; }
+      docker image inspect "$IMAGE_REF" >/dev/null 2>&1 \
+        || { echo "##vso[task.logissue type=error]image '$IMAGE_REF' not found - build it in this job before the save-image step"; exit 1; }
+      mkdir -p "$OUT_DIR"
+      docker save --output "$OUT_DIR/image.tar" "$IMAGE_REF"
+      IMAGE_ID="$(docker image inspect --format '{{.Id}}' "$IMAGE_REF")" \
+      TAR_SHA256="$(sha256sum "$OUT_DIR/image.tar" | cut -d' ' -f1)" \
+      python3 - <<'PY'
+      import json, os
+      out = os.environ["OUT_DIR"]
+      def env(k):
+          v = os.environ.get(k, "")
+          return None if not v or v.startswith("$(") else v
+      meta = {
+          "image_ref": os.environ["IMAGE_REF"],
+          "image_id": os.environ["IMAGE_ID"],
+          "commit": env("COMMIT"),
+          "repository": env("REPOSITORY"),
+          "run_id": env("RUN_ID"),
+          "tar_sha256": os.environ["TAR_SHA256"],
+          "tar_bytes": os.path.getsize(os.path.join(out, "image.tar")),
+      }
+      with open(os.path.join(out, "image-metadata.json"), "w", encoding="utf-8") as fh:
+          json.dump(meta, fh, indent=2)
+      print(f"saved {meta['image_ref']} ({meta['image_id'][:19]}) -> image.tar, {meta['tar_bytes']} bytes")
+      PY
+    displayName: Save image for the security scan
+    env:
+      IMAGE_REF: ${{ parameters.imageRef }}
+      OUT_DIR: $(Build.ArtifactStagingDirectory)/cisd-image
+      COMMIT: $(Build.SourceVersion)
+      REPOSITORY: $(Build.Repository.Uri)
+      RUN_ID: $(Build.BuildId)
+
+  - task: PublishPipelineArtifact@1
+    displayName: Publish image artifact
+    inputs:
+      targetPath: $(Build.ArtifactStagingDirectory)/cisd-image
+      artifact: ${{ parameters.artifactName }}

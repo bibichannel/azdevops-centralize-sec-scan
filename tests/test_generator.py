@@ -1,4 +1,4 @@
-"""Tests for scripts/generate_pipelines.py (app registry -> per-app pipelines)."""
+"""Tests for scripts/generate_pipelines.py (registry -> generated pipelines)."""
 from __future__ import annotations
 
 import json
@@ -28,7 +28,11 @@ def registry(text: str) -> Path:
 
 
 BASE = """
-version: 1
+version: 2
+security:
+  project: Sec
+  repository: cisd-security
+  envelope_ref: refs/tags/v2
 defaults:
   project: Proj
   ci_branches: [dev, main]
@@ -39,33 +43,39 @@ apps:
 """
 
 
-class TestRegistry(unittest.TestCase):
-    def load(self, apps_yaml: str):
-        return gen.load_registry(registry(BASE + textwrap.indent(textwrap.dedent(apps_yaml), "  ")), TOOLS)
+def load(apps_yaml: str, base: str = BASE) -> gen.Registry:
+    return gen.load_registry(registry(base + textwrap.indent(textwrap.dedent(apps_yaml), "  ")), TOOLS)
 
+
+class TestRegistry(unittest.TestCase):
     def test_defaults_and_overrides(self):
-        apps = self.load(
+        reg = load(
             """
             - name: dev-02
             - name: dev-03
               repository: payments-api
               project: Other
+              pipeline: managed
               ci_branches: [develop]
               extra_tools: [checkov]
               settings: {SEMGREP_RULESETS: [p/python, p/django]}
             """
         )
-        a, b = apps
-        self.assertEqual((a.repo_path, a.tools, a.ci_branches), ("Proj/dev-02", ["gitleaks", "semgrep", "trivy"], ["dev", "main"]))
+        a, b = reg.apps
+        self.assertEqual((a.repo_path, a.tools, a.pipeline), ("Proj/dev-02", ["gitleaks", "semgrep", "trivy"], "envelope"))
+        self.assertEqual(a.modes, ("pr", "full"))
+        self.assertEqual(a.image, {"required": False, "tools": ["trivy-image"]})
         self.assertEqual(b.repo_path, "Other/payments-api")
+        self.assertEqual(b.modes, ("pr", "ci", "full"))
         self.assertEqual(b.tools, ["gitleaks", "semgrep", "trivy", "checkov"])
         self.assertEqual(b.settings, {"DIFF_AWARE": "true", "SEMGREP_RULESETS": "p/python p/django"})
+        self.assertEqual(reg.security.envelope_ref, "refs/tags/v2")
 
     def test_hashed_cron_minute_is_stable_and_spread(self):
-        apps = self.load("- name: a1\n- name: a2\n- name: a3\n- name: a4\n")
+        apps = load("- name: a1\n- name: a2\n- name: a3\n- name: a4\n").apps
         minutes = {a.full_scan_cron.split()[0] for a in apps}
         self.assertGreater(len(minutes), 1)
-        self.assertEqual(apps[0].full_scan_cron, self.load("- name: a1\n")[0].full_scan_cron)
+        self.assertEqual(apps[0].full_scan_cron, load("- name: a1\n").apps[0].full_scan_cron)
 
     def test_errors(self):
         cases = {
@@ -74,59 +84,49 @@ class TestRegistry(unittest.TestCase):
             "must match": "- name: Bad_Name\n",
             "UPPER_SNAKE_CASE": "- name: x\n  settings: {lowercase: 1}\n",
             "reserved": "- name: x\n  settings: {SCAN_MODE: full}\n",
+            "not read by any tool": "- name: x\n  settings: {SEMGREP_RULSETS: p/python}\n",
             "unknown key": "- name: x\n  tool: [gitleaks]\n",
             "ci_branches": "- name: x\n  ci_branches: []\n",
-            "scalar or a list": "- name: x\n  settings: {FOO: {a: 1}}\n",
+            "scalar or a list": "- name: x\n  settings: {SEMGREP_RULESETS: {a: 1}}\n",
+            "pipeline must be one of": "- name: x\n  pipeline: custom\n",
         }
         for expected, apps_yaml in cases.items():
             with self.subTest(expected):
                 with self.assertRaisesRegex(gen.RegistryError, expected):
-                    self.load(apps_yaml)
+                    load(apps_yaml)
 
+    def test_security_block_errors(self):
+        bad_ref = BASE.replace("refs/tags/v2", "main")
+        with self.assertRaisesRegex(gen.RegistryError, "envelope_ref"):
+            load("- name: x\n", bad_ref)
+        with self.assertRaisesRegex(gen.RegistryError, "version"):
+            load("- name: x\n", BASE.replace("version: 2", "version: 1"))
 
-class TestImageConfig(unittest.TestCase):
-    def load(self, apps_yaml: str):
-        return gen.load_registry(registry(BASE + textwrap.indent(textwrap.dedent(apps_yaml), "  ")), TOOLS)
-
-    def test_image_defaults_and_render(self):
-        app = self.load("- name: dev-01\n  image: {dockerfile: docker/Dockerfile}\n")[0]
-        self.assertEqual(app.image, {"name": "dev-01", "dockerfile": "docker/Dockerfile", "context": ".",
-                                     "tools": ["trivy-image"], "modes": ["ci", "full"]})
-        ci = yaml.safe_load(gen.render(app, "ci"))
-        pr = yaml.safe_load(gen.render(app, "pr"))
-        self.assertEqual(ci["extends"]["template"], "../../templates/secure-build.yml")
-        self.assertEqual(ci["extends"]["parameters"]["imageTools"], ["trivy-image"])
-        self.assertEqual(ci["extends"]["parameters"]["image"]["dockerfile"], "docker/Dockerfile")
-        self.assertEqual(pr["extends"]["template"], "../../templates/security-scan.yml")
-        self.assertNotIn("image", pr["extends"]["parameters"])
-
-    def test_image_in_pr_when_requested(self):
-        app = self.load("- name: dev-01\n  image: {modes: [pr, ci]}\n")[0]
-        self.assertEqual(yaml.safe_load(gen.render(app, "pr"))["extends"]["template"], "../../templates/secure-build.yml")
-        self.assertEqual(yaml.safe_load(gen.render(app, "full"))["extends"]["template"], "../../templates/security-scan.yml")
-
-    def test_image_errors(self):
+    def test_image_config(self):
+        app = load("- name: dev-01\n  image: {required: true}\n").apps[0]
+        self.assertEqual(app.image, {"required": True, "tools": ["trivy-image"]})
+        self.assertEqual(app.all_tools, ["gitleaks", "semgrep", "trivy", "trivy-image"])
         cases = {
-            "without '..'": "- name: x\n  image: {dockerfile: ../Dockerfile}\n",
-            "relative": "- name: x\n  image: {context: /etc}\n",
             "scans source code": "- name: x\n  image: {tools: [trivy]}\n",
             "scan images, not source": "- name: x\n  tools: [gitleaks, trivy-image]\n",
-            "subset": "- name: x\n  image: {modes: [nightly]}\n",
-            "unknown image key": "- name: x\n  image: {registry: acr}\n",
+            "unknown key": "- name: x\n  image: {dockerfile: Dockerfile}\n",
         }
         for expected, apps_yaml in cases.items():
             with self.subTest(expected):
                 with self.assertRaisesRegex(gen.RegistryError, expected):
-                    self.load(apps_yaml)
+                    load(apps_yaml)
 
 
 class TestRender(unittest.TestCase):
     def setUp(self):
-        self.app = gen.load_registry(registry(BASE + "  - name: dev-02\n    ci_branches: [develop, main]\n"), TOOLS)[0]
+        reg = load("- name: dev-02\n  ci_branches: [develop, main]\n  pipeline: managed\n"
+                   "- name: dev-05\n  project: Shop\n  image: {required: true}\n")
+        self.security = reg.security
+        self.managed, self.envelope = reg.apps
 
     def test_ci_has_resource_trigger_pr_has_none(self):
-        ci = yaml.safe_load(gen.render(self.app, "ci"))
-        pr = yaml.safe_load(gen.render(self.app, "pr"))
+        ci = yaml.safe_load(gen.render(self.managed, "ci"))
+        pr = yaml.safe_load(gen.render(self.managed, "pr"))
         repo_ci = ci["resources"]["repositories"][0]
         self.assertEqual(repo_ci["repository"], "app")
         self.assertEqual(repo_ci["name"], "Proj/dev-02")
@@ -134,17 +134,44 @@ class TestRender(unittest.TestCase):
         self.assertNotIn("trigger", pr["resources"]["repositories"][0])
         self.assertEqual(pr["trigger"], "none")
         self.assertEqual(pr["extends"]["template"], "../../templates/security-scan.yml")
-        self.assertEqual(pr["extends"]["parameters"]["app"], {"name": "dev-02", "defaultBranch": "main"})
+        self.assertEqual(pr["extends"]["parameters"]["appName"], "dev-02")
 
-    def test_settings_are_strings(self):
-        params = yaml.safe_load(gen.render(self.app, "pr"))["extends"]["parameters"]
-        self.assertTrue(all(isinstance(v, str) for v in params["settings"].values()))
+    def test_tools_and_settings_are_not_baked_into_pipelines(self):
+        # resolved at runtime from the registry (scripts/resolve_app.py)
+        params = yaml.safe_load(gen.render(self.managed, "pr"))["extends"]["parameters"]
+        self.assertEqual(set(params), {"mode", "appName", "pool", "timeoutInMinutes"})
 
     def test_full_has_schedule_and_longer_timeout(self):
-        full = yaml.safe_load(gen.render(self.app, "full"))
+        full = yaml.safe_load(gen.render(self.managed, "full"))
         self.assertEqual(len(full["schedules"][0]["cron"].split()), 5)
         self.assertTrue(full["schedules"][0]["always"])
         self.assertEqual(full["extends"]["parameters"]["timeoutInMinutes"], 60)
+
+    def test_stub_extends_the_pinned_envelope(self):
+        stub = yaml.safe_load(gen.render_stub(self.envelope, self.security))
+        repo = stub["resources"]["repositories"][0]
+        self.assertEqual((repo["repository"], repo["name"], repo["ref"]), ("security", "Sec/cisd-security", "refs/tags/v2"))
+        self.assertEqual(stub["extends"]["template"], "templates/envelope.yml@security")
+        params = stub["extends"]["parameters"]
+        self.assertEqual(params["appName"], "dev-05")
+        self.assertEqual(params["imageArtifact"], "image")       # image.required -> artifact expected
+        self.assertEqual(params["buildStages"][0]["stage"], "build")
+
+    def test_generated_files_by_pipeline_type(self):
+        reg = gen.Registry(self.security, [self.managed, self.envelope])
+        files = {p.as_posix() for p in gen.generated_files(reg, gen.tool_targets(ROOT / "tools"))}
+        self.assertIn("apps/dev-02/security-ci.yml", files)
+        self.assertNotIn("apps/dev-02/app-pipeline.yml", files)
+        self.assertIn("apps/dev-05/app-pipeline.yml", files)
+        self.assertNotIn("apps/dev-05/security-ci.yml", files)
+
+    def test_tool_steps_are_guarded_by_runtime_tool_list(self):
+        steps = yaml.safe_load(gen.render_tool_steps("source", gen.tool_targets(ROOT / "tools")))["steps"]
+        names = [s["displayName"] for s in steps]
+        self.assertIn("Scan: gitleaks", names)
+        self.assertNotIn("Scan: trivy-image", names)
+        trivy = next(s for s in steps if s["displayName"] == "Scan: trivy")
+        self.assertIn("contains(variables['SCAN_TOOLS_PADDED'], ' trivy ')", trivy["condition"])
 
 
 class TestRepository(unittest.TestCase):
@@ -157,10 +184,10 @@ class TestRepository(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_every_registry_app_tool_has_policy(self):
-        apps = gen.load_registry(ROOT / "apps" / "registry.yaml", TOOLS)
+        reg = gen.load_registry(ROOT / "apps" / "registry.yaml", TOOLS)
         policy = gate.load_policy(ROOT / "policies" / "security-gates.yaml", known_tools=TOOLS)
-        for app in apps:
-            for tool in app.tools:
+        for app in reg.apps:
+            for tool in app.all_tools:
                 self.assertIn(tool, policy.tools, f"{app.name}/{tool}")
 
     def test_describe(self):
@@ -168,38 +195,10 @@ class TestRepository(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         data = json.loads(r.stdout)
         self.assertEqual(data["pipelines"]["pr"]["yaml"], "apps/dev-01/security-pr.yml")
+        self.assertNotIn("ci", data["pipelines"])
+        self.assertEqual(data["stub"], "apps/dev-01/app-pipeline.yml")
+        self.assertEqual(data["security"]["repository"], "cisd-security")
 
-    def test_onboarding_preview_prints_commands(self):
-        r = subprocess.run([sys.executable, str(ROOT / "scripts" / "onboard_azure.py"), "--org", "https://dev.azure.com/acme",
-                            "--sec-project", "Security", "--app", "dev-02"], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("az pipelines create --name sec-dev-02-pr", r.stdout)
-        self.assertIn("--yml-path apps/dev-02/security-pr.yml", r.stdout)
-        self.assertIn("az repos policy build create", r.stdout)
-        self.assertIn("--build-definition-id '<sec-dev-02-pr-id>'", r.stdout)
-
-
-class TestOnboardingProjects(unittest.TestCase):
-    def onboard(self, sec_project, app_yaml):
-        reg = registry(BASE + textwrap.indent(textwrap.dedent(app_yaml), "  "))
-        return subprocess.run([sys.executable, str(ROOT / "scripts" / "onboard_azure.py"), "--org", "https://dev.azure.com/acme/",
-                               "--sec-project", sec_project, "--app", "dev-02", "--registry", str(reg)],
-                              capture_output=True, text=True)
-
-    def test_same_project_uses_repo_name(self):
-        r = self.onboard("Proj", "- name: dev-02\n")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("--project Proj --repository sec-01 ", r.stdout)
-        self.assertNotIn("Cross-project", r.stdout)
-
-    def test_app_in_other_project_gets_pipelines_in_its_own_project(self):
-        r = self.onboard("Security Team", "- name: dev-02\n  project: Shop\n")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        # pipelines + policy in the APP's project, YAML from sec-01 in the security project (by URL)
-        self.assertIn("az pipelines create --name sec-dev-02-pr --folder-path '\\security\\dev-02' --project Shop "
-                      "--repository https://dev.azure.com/acme/Security%20Team/_git/sec-01", r.stdout)
-        self.assertIn("az repos policy build create --project Shop", r.stdout)
-        self.assertIn("access to project 'Security Team'", r.stdout)
 
 if __name__ == "__main__":
     unittest.main()

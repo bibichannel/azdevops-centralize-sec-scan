@@ -1,91 +1,62 @@
-# Build image + image scanning (không cần registry)
+# Image scanning (không cần registry)
 
-Flow cho các app có khối `image:` trong `apps/registry.yaml`. Các stage chạy **tuần tự**, stage sau chỉ bắt đầu khi stage trước thành công:
+Security team **không build image**. Team app build image theo cách của họ trong `buildStages`, lưu nó thành pipeline artifact bằng module `save-image`, và stage `security_image` của envelope scan chính artifact đó.
 
 ```
-push lên dev/main (hoặc lịch full scan)
-  │
-  ▼
-Stage 1 · Source security ──────────────────────────────────────────────
-  prepare-target.sh  → xác định commit cần scan → output prepare.SCAN_TARGET_SHA
-  gitleaks, semgrep, trivy (fs)  → GATE 1 (policies/security-gates.yaml)
-  │ fail → dừng, không build
-  ▼
-Stage 2 · Build image ──────────────────────────────────────────────────
-  checkout-target.sh → checkout ĐÚNG commit Stage 1 đã scan
-  build-image.sh     → docker build --pull → docker save → image.tar
-  publish pipeline artifact "image-<app>" (image.tar + image-metadata.json)
-  │
-  ▼
-Stage 3 · Image security ───────────────────────────────────────────────
-  download artifact → prepare-image-scan.sh
-  trivy-image  (trivy image --input image.tar: OS + language packages + secrets)
-  → GATE 2 (tools.trivy-image trong policy)
+security_source ──► buildStages của team ─────────────────────► security_image ──► deployStages
+                      docker build (cách nào cũng được)          download artifact
+                      modules/steps/save-image.yml               prepare-image-scan.sh (kiểm tra sha256)
+                        docker save → image.tar                  trivy-image  (OS + language packages + secrets)
+                        image-metadata.json (commit, sha256)     sbom.sh image (CycloneDX)
+                        publish artifact "image"                 GATE (tools.trivy-image)
 ```
 
-## Bật cho một app
+Deploy stage chỉ chạy khi `security_image` pass, và nên deploy **chính file đã scan** (`docker load` artifact rồi push). Hướng dẫn cho team app: [for-app-teams.md](for-app-teams.md#2-nếu-bạn-build-container-image).
+
+## Cấu hình trong registry
 
 ```yaml
-# apps/registry.yaml
+defaults:
+  image:
+    required: false          # app nào không có image thì stage image chỉ ghi "nothing to scan"
+    tools: [trivy-image]     # scanner cho image (TOOL_TARGET=image)
+
 apps:
   - name: dev-01
     image:
-      dockerfile: Dockerfile   # đường dẫn tương đối từ gốc repo (mặc định: Dockerfile)
-      context: .               # build context (mặc định: .)
-      # name: dev-01           # tên image local (mặc định: tên app)
-      # tools: [trivy-image]   # các scanner cho image (mặc định)
-      # modes: [ci, full]      # pipeline nào build + scan image (mặc định)
+      required: true         # pipeline của dev-01 BẮT BUỘC publish image, nếu không stage image fail
 ```
 
-Sau đó chạy `python tasks.py generate && python tasks.py check`. Các pipeline `sec-dev-01-ci` và `sec-dev-01-full` sẽ chuyển sang dùng `templates/secure-build.yml` (3 stage). Pipeline PR vẫn chỉ scan source, trừ khi bạn thêm `pr` vào `modes`.
+`image.required` là cách Security team nói "app này chắc chắn chạy bằng container": nếu team quên (hoặc cố ý bỏ) `save-image`/`imageArtifact`, pipeline không deploy được. Với app không có image, để `false`: stage `security_image` vẫn có mặt (để compliance audit thấy) nhưng chỉ in thông báo.
 
-Không cần tạo lại pipeline trên Azure DevOps, vì đường dẫn file YAML không đổi.
-
-## Ngưỡng của Gate 2
+## Ngưỡng
 
 ```yaml
 # policies/security-gates.yaml
-trivy-image:
-  fail_on: [CRITICAL]
-  warn_on: [HIGH]
-  unfixed_is_warning: true
+tools:
+  trivy-image:
+    enabled: true
+    fail_on: [CRITICAL]
+    warn_on: [HIGH]
+    unfixed_is_warning: true   # CVE chưa có bản vá chỉ là warning: team không sửa được bằng cách nâng version
 ```
 
-| Finding trong image | Kết quả |
-|---|---|
-| CVE CRITICAL **đã có bản vá** (nâng base image / package là sửa được) | **blocking** |
-| CVE CRITICAL **chưa có bản vá** | warning, vì dev chưa thể làm gì |
-| CVE HIGH | warning |
-| Secret nằm trong layer của image (file `.env`, key, …) | **blocking** |
+Secret nằm trong layer của image luôn là `CRITICAL` (chặn). Có thể đổi bộ scanner bằng setting `TRIVY_IMAGE_SCANNERS` (mặc định `vuln,secret`).
 
-Có thể chỉnh riêng cho từng app trong `policies/repos/<app>.yaml`. Exception dùng `tool: trivy-image` như các tool khác.
+## Tính toàn vẹn
 
-Có thể đổi scanner của Trivy cho từng app bằng setting `TRIVY_IMAGE_SCANNERS` (mặc định `vuln,secret`).
+- `save-image` ghi `tar_sha256`; `prepare-image-scan.sh` tính lại và fail nếu không khớp (artifact bị thay sau khi lưu).
+- `image-metadata.json` ghi commit của run; nếu khác commit mà stage image đang chạy, gate ghi warning.
+- `save-image` là script inline (không checkout thêm repo), nên không làm thay đổi cấu trúc thư mục của job build của team.
 
-## Vì sao làm như vậy
+## SBOM
 
-- **Build đúng commit đã scan.** Stage 2 không resolve lại branch hay PR ref, mà checkout `SCAN_TARGET_SHA` do Stage 1 publish dưới dạng output variable. Nếu dev push thêm trong lúc pipeline đang chạy, image vẫn được build từ đúng code đã qua Gate 1.
-- **Scan đúng image đã build.** Image được `docker save` thành artifact và Stage 3 scan chính file tar đó. Không có bước build lại.
-- **`--pull` khi build:** luôn lấy base image mới nhất của tag, để thấy được các bản vá mới.
-- **Stage thay vì step:** đây là các giai đoạn nối tiếp, có artifact truyền giữa chúng, và stage sau chỉ chạy khi gate trước pass. Đó đúng là việc stage được thiết kế để làm (xem [design-decisions.md](design-decisions.md), ADR-4). Bên trong mỗi stage vẫn là 1 job, nhiều step.
-- **Full scan hằng tuần cũng build lại image:** CVE mới của base image xuất hiện theo thời gian, kể cả khi code không đổi.
+`scripts/sbom.sh` sinh CycloneDX bằng image Trivy đã pin:
+- `sbom/source.cdx.json`: dependency manifest của repo (stage source, không chạy ở PR).
+- `sbom/image.cdx.json`: toàn bộ package trong image.
 
-## Giới hạn của bản demo (chưa có registry)
+SBOM không gate, được publish trong artifact `security-reports-*`. Tắt cho một app bằng setting `SBOM: false`.
 
-- **Image tar khá nặng** (vài trăm MB) và được lưu theo retention của pipeline artifact. Hãy đặt retention ngắn cho các pipeline này.
-- **Chưa promote, ký hay deploy.** Khi có registry, flow nên mở rộng thành: push vào registry *quarantine* theo digest → scan → promote đúng digest sang registry release → ký (cosign/notation) → deploy theo digest. Ngoài ra nên dùng **Required template check** trên service connection của registry release.
-- **Build chạy trên agent của pipeline sec-01.** Khi chuyển sang mô hình team tự sở hữu pipeline build/deploy, nên để pipeline của team `extends` một template của sec-01, kết hợp Required template check.
+## Pipeline do security sở hữu thì sao?
 
-## Thêm scanner cho image
-
-Tương tự [tools/README.md](../tools/README.md), nhưng đặt `TOOL_TARGET=image` trong `tool.env` và đọc `$IMAGE_TAR` trong `run.sh`. Ví dụ: Grype, hay Syft để sinh SBOM. Sau đó khai báo tool trong `image.tools` của app.
-
-Generator sẽ báo lỗi nếu bạn đặt tool scan image vào danh sách scan source hoặc ngược lại.
-
-## Thử nhanh
-
-`examples/dev-01-smoke/Dockerfile` dùng base image đã hết hạn hỗ trợ và PyYAML 5.3. Copy thư mục này vào một nhánh của dev-01 (Dockerfile ở gốc repo), rồi push lên `dev`.
-
-Kết quả mong đợi:
-- Stage 1 fail, vì Semgrep và Trivy fs bắt lỗi trong code và dependency.
-- Muốn xem Stage 3 hoạt động: tạm đặt `policies/repos/dev-01.yaml` với `enforcement: {ci: audit}` để Gate 1 không chặn. Khi đó Stage 3 sẽ liệt kê các CVE của base image.
+`sec-<app>-pr`, `-full`, `-ci` chỉ scan **source**: chúng không biết team build image thế nào. Image chỉ được scan trong pipeline của app (envelope). Nếu cần scan image định kỳ (CVE mới công bố sau khi build), nên scan image trong registry bằng công cụ của registry (ví dụ Defender for Containers) hoặc thêm một pipeline riêng; ngoài phạm vi repo này.

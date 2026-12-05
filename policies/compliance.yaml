@@ -1,0 +1,31 @@
+# =============================================================================
+# Compliance audit settings (scripts/compliance_audit.py, pipelines/compliance-audit.yml).
+# =============================================================================
+version: 1
+
+# Projects whose repositories must ALL be registered in apps/registry.yaml
+# (a new repository nobody onboarded is reported). Projects of registered apps
+# are always audited for those apps.
+projects: [dev-01, dev-02]
+
+# Repositories that are knowingly not scanned (docs, archives, the security repo).
+ignore_repos:
+  - dev-01/cisd-security
+
+# Envelope releases app pipelines may use (resources.repositories.security.ref).
+allowed_envelope_refs:
+  - refs/tags/v2
+
+# Envelope versions accepted in the expanded YAML (CISD_ENVELOPE_VERSION).
+allowed_envelope_versions: ["2.0.0"]
+
+# Path of the app pipeline in each app repository.
+pipeline_path: /azure-pipelines.yml
+
+# Group that must approve changes to the pipeline file (required reviewer
+# policy created by scripts/onboard_azure.py). Display name as shown in Azure DevOps.
+pipeline_reviewer_group: "[dev-01]\\Security Team"
+
+# The last completed run of the app pipeline on its default branch must be
+# younger than this, and its security stages must have succeeded.
+max_days_since_last_run: 14

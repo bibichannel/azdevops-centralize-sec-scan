@@ -1,0 +1,89 @@
+# -----------------------------------------------------------------------------
+# Security module: IMAGE scan job (trivy-image, SBOM) + gate.
+#
+# The app team builds its image however it wants and publishes it with
+# modules/steps/save-image.yml; this job downloads that artifact. When the
+# pipeline publishes no image, the job fails only if the registry says the
+# app must have one (image.required: true).
+# -----------------------------------------------------------------------------
+parameters:
+  - name: appName
+    type: string
+  - name: imageArtifact    # pipeline artifact with image.tar + image-metadata.json, '' = none
+    type: string
+    default: ''
+  - name: appRepo
+    type: string
+    default: self
+    values: [self, app]
+  - name: securityRepo
+    type: string
+    default: security
+    values: [self, security]
+  - name: mode
+    type: string
+    default: auto
+    values: [auto, pr, ci, full]
+  - name: pool
+    type: object
+    default:
+      vmImage: ubuntu-latest
+  - name: timeoutInMinutes
+    type: number
+    default: 30
+
+jobs:
+  - job: image_scan
+    displayName: Security scan - image
+    pool: ${{ parameters.pool }}
+    timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
+    variables:
+      - template: vars.yml
+        parameters:
+          appRepo: ${{ parameters.appRepo }}
+          mode: ${{ parameters.mode }}
+          target: image
+    steps:
+      - checkout: ${{ parameters.securityRepo }}
+        path: s/sec
+        fetchDepth: 1
+        persistCredentials: true # load-config.sh fetches the configuration branch
+        clean: true
+
+      - template: steps/resolve.yml
+        parameters:
+          appName: ${{ parameters.appName }}
+          target: image
+
+      - ${{ if ne(parameters.imageArtifact, '') }}:
+          - task: DownloadPipelineArtifact@2
+            displayName: Download image artifact
+            inputs:
+              buildType: current
+              artifactName: ${{ parameters.imageArtifact }}
+              targetPath: $(IMAGE_DIR)
+
+          - bash: 'bash "$(SEC_DIR)/scripts/prepare-image-scan.sh"'
+            name: prepare
+            displayName: Check image artifact
+
+          - template: generated/image-tools.yml
+
+          - bash: 'bash "$(SEC_DIR)/scripts/sbom.sh" image'
+            displayName: SBOM (image, CycloneDX)
+            condition: and(succeededOrFailed(), eq(variables['SCAN_PREPARED'], 'true'))
+            continueOnError: true
+
+          - template: steps/gate.yml
+            parameters:
+              target: image
+
+      - ${{ else }}:
+          - bash: |
+              set -euo pipefail
+              source "$SEC_DIR/scripts/common.sh"
+              if [[ "$IMAGE_REQUIRED" == "true" ]]; then
+                die "apps/registry.yaml requires an image scan for ${APP_NAME}, but this pipeline publishes no image. Add modules/steps/save-image.yml to your build job and set 'imageArtifact' (docs/for-app-teams.md)."
+              fi
+              log "no image artifact - nothing to scan (image.required is false for ${APP_NAME})"
+            displayName: No image to scan

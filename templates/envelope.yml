@@ -1,0 +1,137 @@
+# =============================================================================
+# cisd-security ENVELOPE - the template every application pipeline extends.
+#
+#   resources:
+#     repositories:
+#       - repository: security                 # alias is part of the contract
+#         type: git
+#         name: <security project>/cisd-security
+#         ref: refs/tags/v2                    # pinned release, see docs/releasing.md
+#   extends:
+#     template: templates/envelope.yml@security
+#     parameters:
+#       appName: dev-01
+#       buildStages: [...]                     # your build / test stages
+#       imageArtifact: image                   # if you build a container image
+#       deployStages: [...]                    # your deploy stages
+#
+# Resulting pipeline:
+#
+#   security_source --> your buildStages --> security_image --> your deployStages
+#
+#   * security_source  scans the commit of this run and gates (enforced)
+#   * every build stage depends on security_source and only runs when it
+#     succeeded, whatever condition you give it
+#   * security_image   scans the image your build published (imageArtifact)
+#   * every deploy stage depends on security_source AND security_image
+#
+# App teams own their build/deploy; the Security team owns what is scanned and
+# how strict the gate is (apps/registry.yaml, policies/), resolved at runtime.
+# Protected environments / service connections use a Required template check
+# on this file (docs/required-template-check.md), and the compliance audit
+# verifies every registered repository (docs/compliance.md).
+#
+# Rules for the stages you pass in (a violation stops the run at compile time
+# with an error naming a file under errors/):
+#   * stage names security_source / security_image are reserved
+#   * deployment jobs belong in deployStages, not in buildStages
+#   * dependsOn must be a LIST of stage names; without dependsOn a stage
+#     depends only on security_source (stages then run in parallel)
+# =============================================================================
+parameters:
+  - name: appName
+    displayName: Application name in cisd-security apps/registry.yaml
+    type: string
+  - name: buildStages
+    type: stageList
+    default: []
+  - name: imageArtifact
+    displayName: Pipeline artifact published with modules/steps/save-image.yml ('' = no image)
+    type: string
+    default: ''
+  - name: deployStages
+    type: stageList
+    default: []
+
+stages:
+  # ---------------------------------------------------------------------------
+  # Compile-time validation. A failing rule inserts a reference to a template
+  # that does not exist; its file name is the error message.
+  # ---------------------------------------------------------------------------
+  - ${{ each stage in parameters.buildStages }}:
+      - ${{ if in(stage.stage, 'security_source', 'security_image') }}:
+          - template: ../errors/stage-names-security_source-and-security_image-are-reserved.yml
+      - ${{ each job in stage.jobs }}:
+          - ${{ if job.deployment }}:
+              - template: ../errors/deployment-jobs-must-be-in-deployStages-not-buildStages.yml
+  - ${{ each stage in parameters.deployStages }}:
+      - ${{ if in(stage.stage, 'security_source', 'security_image') }}:
+          - template: ../errors/stage-names-security_source-and-security_image-are-reserved.yml
+
+  # ---------------------------------------------------------------------------
+  # 1. Source security (always first)
+  # ---------------------------------------------------------------------------
+  - stage: security_source
+    displayName: Security - source
+    dependsOn: []
+    variables:
+      # Read by the compliance audit (expanded YAML) and recorded in metrics.json.
+      # Keep in sync with the VERSION file (checked by the tests).
+      - name: CISD_ENVELOPE_VERSION
+        value: '2.0.0'
+    jobs:
+      - template: ../modules/source-scan-job.yml
+        parameters:
+          appName: ${{ parameters.appName }}
+          appRepo: self
+          securityRepo: security
+          mode: auto
+
+  # ---------------------------------------------------------------------------
+  # 2. App build stages, chained after the source security stage
+  # ---------------------------------------------------------------------------
+  - ${{ each stage in parameters.buildStages }}:
+      - ${{ each pair in stage }}:
+          ${{ if notIn(pair.key, 'dependsOn', 'condition') }}:
+            ${{ pair.key }}: ${{ pair.value }}
+        dependsOn:
+          - security_source
+          - ${{ each dep in stage.dependsOn }}:
+              - ${{ dep }}
+        condition: and(succeeded('security_source'), ${{ coalesce(stage.condition, 'succeeded()') }})
+
+  # ---------------------------------------------------------------------------
+  # 3. Image security (after every build stage)
+  # ---------------------------------------------------------------------------
+  - stage: security_image
+    displayName: Security - image
+    variables:
+      - name: CISD_ENVELOPE_VERSION
+        value: '2.0.0'
+    dependsOn:
+      - security_source
+      - ${{ each stage in parameters.buildStages }}:
+          - ${{ stage.stage }}
+    condition: succeeded()
+    jobs:
+      - template: ../modules/image-scan-job.yml
+        parameters:
+          appName: ${{ parameters.appName }}
+          imageArtifact: ${{ parameters.imageArtifact }}
+          appRepo: self
+          securityRepo: security
+          mode: auto
+
+  # ---------------------------------------------------------------------------
+  # 4. App deploy stages, only after both security stages succeeded
+  # ---------------------------------------------------------------------------
+  - ${{ each stage in parameters.deployStages }}:
+      - ${{ each pair in stage }}:
+          ${{ if notIn(pair.key, 'dependsOn', 'condition') }}:
+            ${{ pair.key }}: ${{ pair.value }}
+        dependsOn:
+          - security_source
+          - security_image
+          - ${{ each dep in stage.dependsOn }}:
+              - ${{ dep }}
+        condition: and(succeeded('security_source'), succeeded('security_image'), ${{ coalesce(stage.condition, 'succeeded()') }})

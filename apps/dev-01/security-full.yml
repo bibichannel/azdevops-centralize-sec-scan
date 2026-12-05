@@ -3,10 +3,7 @@
 # App: dev-01 (dev-01/dev-01) - mode: full
 #
 # Scheduled FULL scan of the default branch: whole git history for secrets,
-# whole code base for diff-aware tools. Schedules apply to sec-01's main branch.
-#
-# Stages (sequential): 1. source scan + gate -> 2. build image (docker save
-# artifact) -> 3. image scan + gate. See templates/secure-build.yml.
+# whole code base for diff-aware tools. Schedules apply to this repo's main branch.
 # =============================================================================
 name: sec-dev-01-full-$(Date:yyyyMMdd)$(Rev:.r)
 
@@ -28,27 +25,10 @@ resources:
       ref: refs/heads/main
 
 extends:
-  template: ../../templates/secure-build.yml
+  template: ../../templates/security-scan.yml
   parameters:
     mode: full
-    app:
-      name: dev-01
-      defaultBranch: main
-    tools:
-    - gitleaks
-    - semgrep
-    - trivy
+    appName: dev-01
     pool:
       vmImage: ubuntu-latest
     timeoutInMinutes: 60
-    settings:
-      DIFF_AWARE: 'true'
-      ALLOW_INLINE_SUPPRESSIONS: 'false'
-      SEMGREP_RULESETS: p/python
-      TRIVY_REQUIRE_MANIFEST: 'true'
-    image:
-      name: dev-01
-      dockerfile: Dockerfile
-      context: .
-    imageTools:
-    - trivy-image

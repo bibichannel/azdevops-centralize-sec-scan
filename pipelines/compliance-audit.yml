@@ -1,0 +1,52 @@
+# =============================================================================
+# cisd-security / Compliance audit - do the app pipelines really use the
+# security modules? (scripts/compliance_audit.py, docs/compliance.md)
+#
+# Daily. Fails (red run + notification to the security team) when an app:
+#   - has no Required PR gate, or no pipeline that extends the envelope
+#   - changed its azure-pipelines.yml so that it no longer extends the pinned
+#     envelope, points `security` to another repository, or deploys before the
+#     image scan (checked on the EXPANDED yaml via the preview API)
+#   - has no required reviewer on its pipeline file
+# and when a repository in an audited project is not registered at all.
+#
+# Permissions (docs/compliance.md): the build service of this project needs
+# Read on code, builds and policies of every audited project.
+# =============================================================================
+name: sec-compliance-$(Date:yyyyMMdd)$(Rev:.r)
+
+trigger: none
+pr: none
+
+schedules:
+  - cron: "17 23 * * *"          # daily 23:17 UTC = 06:17 Asia/Saigon
+    displayName: Daily compliance audit
+    branches:
+      include: [main]
+    always: true
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - checkout: self
+    fetchDepth: 1
+
+  - task: UsePythonVersion@0
+    inputs:
+      versionSpec: '3.12'
+
+  - bash: python -m pip install --isolated --disable-pip-version-check --quiet -r scripts/requirements.txt
+    displayName: Install dependencies
+
+  - bash: python scripts/compliance_audit.py --org "$(System.CollectionUri)" --out "$(Build.ArtifactStagingDirectory)/compliance"
+    displayName: Compliance audit
+    env:
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+
+  - task: PublishPipelineArtifact@1
+    displayName: Publish report
+    condition: always()
+    inputs:
+      targetPath: $(Build.ArtifactStagingDirectory)/compliance
+      artifact: compliance-report

@@ -1,30 +1,23 @@
-# -----------------------------------------------------------------------------
-# Main security scan template (jobs). Used via `extends` by the GENERATED
-# pipelines in apps/<app>/ (see scripts/generate_pipelines.py).
+# =============================================================================
+# Pipeline template of the SECURITY-OWNED pipelines generated in apps/<app>/:
 #
-# Contract: the calling pipeline MUST declare the application repository as a
+#   security-pr.yml    PR gate, queued by the Build Validation policy (Required)
+#   security-full.yml  weekly full scan (whole git history)
+#   security-ci.yml    push scan for apps without their own pipeline (managed)
+#
+# Their YAML lives in cisd-security, so app teams cannot change them: the PR
+# gate stays trustworthy even if an app's own pipeline is modified. The scan
+# itself is the same module the envelope uses.
+#
+# Contract: the calling pipeline declares the application repository as a
 # repository resource with alias `app`.
-#
-# Why one job with steps (and not one job / stage per tool): see
-# docs/design-decisions.md. The template is a `jobs` template, so it is also
-# used as stage 1 of templates/secure-build.yml (source scan -> build image ->
-# image scan).
-# -----------------------------------------------------------------------------
+# =============================================================================
 parameters:
   - name: mode
     type: string
     values: [pr, ci, full]
-  - name: app
-    displayName: Application ({name, defaultBranch}) from apps/registry.yaml
-    type: object
-  - name: tools
-    displayName: Scanner plugins to run, in order (folders in tools/)
-    type: object
-    default: [gitleaks, semgrep, trivy]
-  - name: settings
-    displayName: Flat KEY -> string map exported to every step (apps/registry.yaml settings)
-    type: object
-    default: {}
+  - name: appName
+    type: string
   - name: pool
     type: object
     default:
@@ -33,45 +26,15 @@ parameters:
     type: number
     default: 30
 
-jobs:
-  - job: security_scan
-    displayName: Security scan ${{ parameters.app.name }} (${{ parameters.mode }})
-    pool: ${{ parameters.pool }}
-    timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
-    variables:
-      - template: vars/common.yml
+stages:
+  - stage: security_source
+    displayName: Security - source (${{ parameters.mode }})
+    jobs:
+      - template: ../modules/source-scan-job.yml
         parameters:
+          appName: ${{ parameters.appName }}
+          appRepo: app
+          securityRepo: self
           mode: ${{ parameters.mode }}
-          app: ${{ parameters.app }}
-          tools: ${{ parameters.tools }}
-          settings: ${{ parameters.settings }}
-    steps:
-      - checkout: self
-        path: s/sec
-        fetchDepth: 1
-        clean: true
-
-      - checkout: app
-        path: s/app
-        fetchDepth: 0            # history is needed for secret ranges + diff-aware SAST
-        persistCredentials: true # prepare-target.sh fetches the PR merge ref
-        clean: true
-
-      - bash: 'bash "$(SEC_DIR)/scripts/prepare-target.sh"'
-        name: prepare            # exposes prepare.SCAN_TARGET_SHA to later stages
-        displayName: Resolve scan target
-        env:
-          BUILD_REASON: $(Build.Reason)
-          PR_ID: $(System.PullRequest.PullRequestId)
-          PR_SOURCE_BRANCH: $(System.PullRequest.SourceBranch)
-          PR_TARGET_BRANCH: $(System.PullRequest.TargetBranch)
-          PR_SOURCE_REPO_URI: $(System.PullRequest.SourceRepositoryURI)
-
-      # One step per scanner plugin. Each runs even if a previous one failed so
-      # developers see every problem in one run; the gate decides pass/fail.
-      - ${{ each tool in parameters.tools }}:
-          - template: steps/run-tool.yml
-            parameters:
-              tool: ${{ tool }}
-
-      - template: steps/security-gate.yml
+          pool: ${{ parameters.pool }}
+          timeoutInMinutes: ${{ parameters.timeoutInMinutes }}

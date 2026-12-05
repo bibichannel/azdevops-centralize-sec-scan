@@ -1,7 +1,22 @@
 #!/usr/bin/env bash
-# Shared helpers for the sec-01 scan scripts. Source it, do not execute it.
+# Shared helpers for the cisd-security scan scripts. Source it, do not execute it.
 
 in_azure() { [[ "${TF_BUILD:-}" == "True" || "${TF_BUILD:-}" == "true" ]]; }
+
+# Drop PATH entries that point into the application checkout (or are relative):
+# files there are controlled by the app repository, and a PATH injected by the
+# calling pipeline must not make our scripts run its `git`, `docker` or `python`.
+sanitize_path() {
+  local entry out="" app="${APP_DIR:-}" IFS=:
+  for entry in $PATH; do
+    [[ -z "$entry" || "$entry" != /* ]] && continue
+    [[ -n "$app" && ( "$entry" == "$app" || "$entry" == "$app"/* ) ]] && continue
+    out="${out:+$out:}$entry"
+  done
+  PATH="$out"
+  export PATH
+}
+sanitize_path
 
 log() { echo "[security] $*"; }
 
@@ -64,4 +79,22 @@ docker_pull() {
 # does not complain about "dubious ownership" of the mounted repository.
 docker_run() {
   docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp "$@"
+}
+
+# Load the scan settings resolved from apps/registry.yaml by
+# scripts/resolve_app.py. The file assigns EVERY knob a plugin may read
+# (registry value or empty = plugin default), so variables injected by the
+# calling pipeline are overwritten. Mandatory on Azure, optional locally.
+load_scan_settings() {
+  local file
+  file="$(val "${CISD_SETTINGS_FILE:-}")"
+  if [[ -z "$file" ]]; then
+    if in_azure; then die "CISD_SETTINGS_FILE is not set - the resolve step (modules/steps/resolve.yml) must run first"; fi
+    return 0
+  fi
+  [[ -f "$file" ]] || die "scan settings file not found: $file"
+  set -a
+  # shellcheck disable=SC1090
+  source "$file"
+  set +a
 }

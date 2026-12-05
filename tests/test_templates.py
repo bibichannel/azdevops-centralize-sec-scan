@@ -1,0 +1,154 @@
+"""Static checks of the Azure Pipelines templates (templates/, modules/, apps/, pipelines/).
+
+Azure DevOps expands templates server-side, so these tests check what can be
+checked offline: every file parses, every template reference resolves, the
+envelope contract (parameters, stage order, version) and the hardening rules.
+"""
+from __future__ import annotations
+
+import re
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+YAML_DIRS = ("templates", "modules", "apps", "pipelines", "examples")
+TEMPLATE_EXPR = re.compile(r"\$\{\{.*?\}\}")
+
+
+def yaml_files():
+    for d in YAML_DIRS:
+        yield from sorted((ROOT / d).rglob("*.yml"))
+
+
+def walk(node):
+    if isinstance(node, dict):
+        yield node
+        for k, v in node.items():
+            yield from walk(k)
+            yield from walk(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from walk(v)
+
+
+def template_refs(path: Path):
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    for node in walk(data):
+        ref = node.get("template") if isinstance(node, dict) else None
+        if isinstance(ref, str):
+            yield ref
+
+
+def scripts_of(path: Path):
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    for node in walk(data):
+        if isinstance(node, dict):
+            for key in ("bash", "script"):
+                if isinstance(node.get(key), str):
+                    yield node[key]
+
+
+class TestTemplateFiles(unittest.TestCase):
+    def test_all_yaml_parses(self):
+        for f in yaml_files():
+            with self.subTest(f.relative_to(ROOT).as_posix()):
+                yaml.safe_load(f.read_text(encoding="utf-8"))
+
+    def test_template_references_resolve(self):
+        for f in yaml_files():
+            for ref in template_refs(f):
+                if TEMPLATE_EXPR.search(ref):
+                    continue
+                with self.subTest(file=f.relative_to(ROOT).as_posix(), ref=ref):
+                    if ref.endswith("@security"):          # app pipelines -> cisd-security root
+                        target = ROOT / ref[: -len("@security")]
+                    else:
+                        target = (f.parent / ref).resolve()
+                    if "/errors/" in target.as_posix():
+                        self.assertFalse(target.exists(), "errors/ templates must NOT exist (they are error messages)")
+                    else:
+                        self.assertTrue(target.exists(), f"{ref} -> {target}")
+
+    def test_errors_folder_has_no_templates(self):
+        self.assertEqual(list((ROOT / "errors").glob("*.yml")), [])
+
+    def test_untrusted_parameters_never_pasted_into_scripts(self):
+        # appName / imageRef / imageArtifact come from app pipelines: only env vars or task inputs
+        for f in list((ROOT / "modules").rglob("*.yml")) + list((ROOT / "templates").glob("*.yml")):
+            for script in scripts_of(f):
+                with self.subTest(f.relative_to(ROOT).as_posix()):
+                    for name in ("appName", "imageRef", "imageArtifact", "artifactName"):
+                        self.assertNotIn(f"parameters.{name}", script)
+
+
+class TestEnvelope(unittest.TestCase):
+    def setUp(self):
+        self.text = (ROOT / "templates" / "envelope.yml").read_text(encoding="utf-8")
+        self.data = yaml.safe_load(self.text)
+
+    def test_contract(self):
+        params = {p["name"]: p for p in self.data["parameters"]}
+        self.assertEqual(set(params), {"appName", "buildStages", "imageArtifact", "deployStages"})
+        self.assertEqual(params["buildStages"]["type"], "stageList")
+        self.assertEqual(params["deployStages"]["type"], "stageList")
+        self.assertNotIn("default", params["appName"])  # required
+
+    def test_version_matches(self):
+        version = (ROOT / "VERSION").read_text().strip()
+        for stage in (s for s in self.data["stages"] if isinstance(s, dict) and "stage" in s):
+            var = next(v for v in stage["variables"] if v["name"] == "CISD_ENVELOPE_VERSION")
+            self.assertEqual(var["value"], version, stage["stage"])
+        compliance = yaml.safe_load((ROOT / "policies" / "compliance.yaml").read_text())
+        self.assertIn(version, compliance["allowed_envelope_versions"])
+
+    def test_stage_order_and_dependencies(self):
+        fixed = [s for s in self.data["stages"] if isinstance(s, dict) and "stage" in s]
+        self.assertEqual([s["stage"] for s in fixed], ["security_source", "security_image"])
+        self.assertEqual(fixed[0]["dependsOn"], [])
+        self.assertEqual(fixed[1]["dependsOn"][0], "security_source")
+        # build stages: injected dependency + wrapped condition
+        self.assertIn("condition: and(succeeded('security_source'), ${{ coalesce(stage.condition, 'succeeded()') }})", self.text)
+        self.assertIn("condition: and(succeeded('security_source'), succeeded('security_image'), "
+                      "${{ coalesce(stage.condition, 'succeeded()') }})", self.text)
+        self.assertEqual(self.text.count("notIn(pair.key, 'dependsOn', 'condition')"), 2)
+
+    def test_security_pool_is_not_a_parameter(self):
+        # the app team cannot move the security jobs to an agent it controls
+        self.assertNotIn("pool", {p["name"] for p in self.data["parameters"]})
+
+
+class TestModules(unittest.TestCase):
+    def test_vars_neutralise_injectable_environment(self):
+        data = yaml.safe_load((ROOT / "modules" / "vars.yml").read_text())
+        names = {v["name"]: v.get("value") for v in data["variables"] if isinstance(v, dict) and "name" in v}
+        for var in ("BASH_ENV", "ENV", "LD_PRELOAD", "PYTHONPATH", "DOCKER_HOST", "DOCKER_CONFIG"):
+            self.assertEqual(names.get(var), "", var)
+        self.assertEqual(names["SCAN_PREPARED"], "false")
+
+    def test_resolve_runs_before_any_scan(self):
+        for job in ("source-scan-job.yml", "image-scan-job.yml"):
+            steps = yaml.safe_load((ROOT / "modules" / job).read_text())["jobs"][0]["steps"]
+            refs = [s.get("template") for s in steps if isinstance(s, dict)]
+            first_non_checkout = next(s for s in steps if not (isinstance(s, dict) and "checkout" in s))
+            with self.subTest(job):
+                self.assertEqual(first_non_checkout.get("template"), "steps/resolve.yml")
+                self.assertIn("steps/resolve.yml", refs)
+
+    def test_pip_is_isolated(self):
+        text = (ROOT / "modules" / "steps" / "resolve.yml").read_text()
+        self.assertIn("pip install --isolated", text)
+
+
+class TestGeneratedStubs(unittest.TestCase):
+    def test_stub_ref_is_allowed_by_compliance(self):
+        compliance = yaml.safe_load((ROOT / "policies" / "compliance.yaml").read_text())
+        for stub in sorted((ROOT / "apps").glob("*/app-pipeline.yml")):
+            with self.subTest(stub.parent.name):
+                data = yaml.safe_load(stub.read_text())
+                self.assertIn(data["resources"]["repositories"][0]["ref"], compliance["allowed_envelope_refs"])
+
+
+if __name__ == "__main__":
+    unittest.main()

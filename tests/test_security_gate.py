@@ -52,7 +52,7 @@ SEMGREP_FINDINGS = {
             "extra": {"severity": "ERROR", "message": "shell=True | dangerous", "metadata": {}},
         },
         {
-            "check_id": "sec01.python.requests-without-timeout",
+            "check_id": "cisd.python.requests-without-timeout",
             "path": "./client.py",
             "start": {"line": 3},
             "extra": {"severity": "WARNING", "message": "no timeout"},
@@ -562,6 +562,145 @@ class TestToolDiscovery(unittest.TestCase):
             self.make_tool(Path(tmp), "foo", "TOOL_IMAGE=foo/bar:1.0\nTOOL_FORMAT=xml\n")
             with self.assertRaises(gate.GateConfigError):
                 gate.discover_tools(Path(tmp))
+
+
+class TestKillSwitches(GateTestCase):
+    def switches(self, text):
+        path = self.dir / "switches.yaml"
+        path.write_text(textwrap.dedent(text))
+        return ["--switches", str(path)]
+
+    def findings(self):
+        self.write_report("gitleaks", GITLEAKS_FINDING)
+        self.write_report("semgrep", SEMGREP_FINDINGS)
+        self.write_report("trivy", TRIVY_CRITICAL)
+
+    def status(self):
+        return {f["rule_id"]: (f["status"], f["exception_ref"]) for f in self.result["findings"]}
+
+    def test_rule_off_suppresses_only_that_rule(self):
+        self.findings()
+        extra = self.switches("""
+            switches:
+              - tool: semgrep
+                rule: python.lang.security.audit.subprocess-shell-true
+                action: off
+                reason: rule regression
+                approved_by: lead@example.com
+                expires: 2026-12-20
+        """)
+        self.assertEqual(self.run_gate(extra=extra), 1)  # gitleaks + trivy still block
+        st = self.status()
+        self.assertEqual(st["python.lang.security.audit.subprocess-shell-true"][0], "suppressed")
+        self.assertIn("switches.yaml#1", st["python.lang.security.audit.subprocess-shell-true"][1])
+        self.assertEqual(st["github-pat"][0], "blocking")
+        self.assertIn("Kill switches in effect", (self.reports / "security-summary.md").read_text())
+
+    def test_app_audit_downgrades_blocking_findings_of_that_app_only(self):
+        self.findings()
+        extra = self.switches("""
+            switches:
+              - app: dev-03
+                action: audit
+                reason: hotfix
+                approved_by: lead@example.com
+                expires: 2026-12-10
+        """)
+        self.assertEqual(self.run_gate(extra=extra, repo="dev-03"), 0)
+        self.assertTrue(all(s == "warning" for s, _ in self.status().values() if s != "info"))
+        self.assertEqual(self.run_gate(extra=extra, repo="dev-01"), 1)   # other apps unaffected
+
+    def test_tool_off_skips_the_tool_even_without_report(self):
+        self.write_report("gitleaks", [])
+        self.write_report("trivy", {"Results": []})
+        extra = self.switches("""
+            switches:
+              - tool: semgrep
+                action: off
+                reason: semgrep image broken
+                approved_by: lead@example.com
+                expires: 2026-12-03
+        """)
+        self.assertEqual(self.run_gate(extra=extra), 0, self.stdout)
+        self.assertIn("off */semgrep", self.stdout)
+        self.assertIn("switched off", (self.reports / "security-summary.md").read_text())
+
+    def test_switch_never_hides_scanner_errors(self):
+        self.write_report("gitleaks", None, status="1")
+        self.write_report("semgrep", {"results": [], "errors": []})
+        self.write_report("trivy", {"Results": []})
+        extra = self.switches("""
+            switches:
+              - tool: gitleaks
+                action: audit
+                reason: noisy
+                approved_by: lead@example.com
+                expires: 2026-12-10
+        """)
+        self.assertEqual(self.run_gate(extra=extra), 2)
+
+    def test_expired_switch_is_ignored(self):
+        self.findings()
+        extra = self.switches("""
+            switches:
+              - app: dev-01
+                action: audit
+                reason: old incident
+                approved_by: lead@example.com
+                expires: 2026-11-01
+        """)
+        self.assertEqual(self.run_gate(extra=extra), 1)
+
+    def test_invalid_switches(self):
+        cases = {
+            "more than 30 days": "- {tool: semgrep, action: audit, reason: r, approved_by: a, expires: 2027-02-01}",
+            "needs 'app' and/or 'tool'": "- {action: audit, reason: r, approved_by: a, expires: 2026-12-10}",
+            "needs a 'tool'": "- {app: dev-01, action: off, reason: r, approved_by: a, expires: 2026-12-10}",
+            "requires 'tool'": "- {app: dev-01, rule: x, action: audit, reason: r, approved_by: a, expires: 2026-12-10}",
+            "unknown tool": "- {tool: nosuch, action: audit, reason: r, approved_by: a, expires: 2026-12-10}",
+            "action must be": "- {tool: semgrep, action: disable, reason: r, approved_by: a, expires: 2026-12-10}",
+            "missing required": "- {tool: semgrep, action: audit, expires: 2026-12-10}",
+        }
+        for expected, entry in cases.items():
+            with self.subTest(expected):
+                self.clean_reports()
+                extra = self.switches("switches:\n  " + entry + "\n")
+                self.assertEqual(self.run_gate(extra=extra), 2)
+                self.assertIn(expected, self.stderr)
+
+    def test_unknown_app_rejected_when_apps_known(self):
+        path = self.dir / "s.yaml"
+        path.write_text("switches:\n  - {app: nope, action: audit, reason: r, approved_by: a, expires: 2026-12-10}\n")
+        with self.assertRaisesRegex(gate.GateConfigError, "unknown app"):
+            gate.load_switches(path, gate.dt.date(2026, 12, 1), known_apps=["dev-01"])
+
+    def test_repository_switches_file_is_valid(self):
+        gate.load_switches(ROOT / "policies" / "switches.yaml", gate.dt.date.today(),
+                           known_tools=gate.discover_tools(ROOT / "tools"))
+
+
+class TestMetricsAndTarget(GateTestCase):
+    def test_metrics_written(self):
+        self.clean_reports()
+        (self.reports / "semgrep.duration").write_text("12\n")
+        gate.os.environ["CISD_ENVELOPE_VERSION"] = "2.0.0"
+        try:
+            self.assertEqual(self.run_gate(extra=["--target", "source"]), 0)
+        finally:
+            gate.os.environ.pop("CISD_ENVELOPE_VERSION")
+        m = json.loads((self.reports / "metrics.json").read_text())
+        self.assertEqual((m["schema"], m["app"], m["target"], m["decision"]), (1, "dev-01", "source", "PASSED"))
+        self.assertEqual(m["tools"]["semgrep"]["duration_seconds"], 12.0)
+        self.assertIsNone(m["tools"]["gitleaks"]["duration_seconds"])
+        self.assertEqual(m["envelope_version"], "2.0.0")
+        self.assertEqual(self.result["target"], "source")
+
+    def test_no_tools_passes_with_note(self):
+        argv = ["--policy", str(self.policy), "--tools-dir", str(self.tools_dir), "--reports-dir", str(self.reports),
+                "--mode", "ci", "--repo-name", "dev-01", "--tools", "", "--target", "image", "--today", TODAY]
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(gate.main(argv), 0)
+        self.assertIn("no scanner enabled", (self.reports / "security-summary.md").read_text())
 
 
 if __name__ == "__main__":

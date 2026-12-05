@@ -1,43 +1,61 @@
 # =============================================================================
 # Application registry - the single source of truth for which repositories are
-# scanned and how. Owned by the Security team (changes via PR on sec-01).
+# scanned and how. Owned by the Security team (changes via PR on cisd-security).
 #
-# After editing:   python tasks.py generate   (writes apps/<name>/security-{pr,ci,full}.yml)
-#                  python tasks.py check      (validates registry, tools, policy, sync)
-# Then onboard the new app in Azure DevOps: scripts/onboard_azure.py (or manually,
-# docs/setup-azure-devops.md).
+# It is read at RUN time by every security job (scripts/resolve_app.py): tools,
+# settings and the image requirement below apply on the next run, without any
+# change in the application repositories.
+#
+# After editing:   python tasks.py generate   (security-owned pipelines + starter app pipelines)
+#                  python tasks.py check      (validates registry, tools, policies, switches, sync)
+# Onboard a new app in Azure DevOps: scripts/onboard_azure.py (docs/setup-azure-devops.md).
+#
+# security:            where the envelope lives, used in the generated starter pipelines
+#   project            Azure DevOps project of the cisd-security repository
+#   repository         repository name (default cisd-security)
+#   envelope_ref       release app pipelines pin (refs/tags/vN), see docs/releasing.md
 #
 # Per-app keys (all optional except name; defaults come from `defaults`):
-#   name            id used for file names, policy overrides and exceptions
+#   name            id used for file names, policy overrides, exceptions, switches and
+#                   the `appName` parameter of the app's pipeline
 #   repository      Azure Repos name (default: name)
-#   project         Azure DevOps project of the repository (may differ from sec-01's
-#                   project: the app's pipelines are then created in THAT project,
-#                   see docs/setup-azure-devops.md section 10)
+#   project         Azure DevOps project of the repository (may differ from cisd-security's)
 #   default_branch  protected branch, target of PRs
-#   ci_branches     branches whose pushes trigger the CI scan
-#   tools           replaces the default tool list
+#   pipeline        envelope  the app has its own azure-pipelines.yml extending
+#                             templates/envelope.yml (default; starter generated in
+#                             apps/<name>/app-pipeline.yml)
+#                   managed   the app has no pipeline: the security team runs a push
+#                             scan for it (apps/<name>/security-ci.yml)
+#   ci_branches     branches whose pushes trigger the managed push scan (pipeline: managed)
+#   tools           source scanners, replaces the default list
 #   extra_tools     appended to the tool list (e.g. [checkov])
-#   pool            agent pool, e.g. {name: MySelfHostedPool}
-#   timeout_minutes job timeout
+#   image           required  true = the app pipeline MUST publish an image for the
+#                             security image stage (fails otherwise)
+#                   tools     image scanners (default [trivy-image])
+#   pool            agent pool of the security-owned pipelines, e.g. {name: MyPool}
+#   timeout_minutes job timeout of the security-owned pipelines
 #   full_scan_cron  cron (UTC) of the weekly full scan; "H" = minute derived from
 #                   the app name, so 50 apps do not all start at the same minute
-#   settings        UPPER_SNAKE_CASE keys, merged over defaults.settings and
-#                   exported as environment variables to every scanner
-#   image           build the app image and scan it (templates/secure-build.yml):
-#                     dockerfile  path relative to the repo root (default Dockerfile)
-#                     context     build context (default .)
-#                     name        local image name (default: app name)
-#                     tools       image scanners (default [trivy-image])
-#                     modes       pipelines that build + scan the image (default [ci, full];
-#                                 add pr to also build the image in Build Validation)
+#   settings        scanner settings (UPPER_SNAKE_CASE), merged over defaults.settings.
+#                   Only settings a plugin declares (TOOL_SETTINGS in tools/*/tool.env)
+#                   or the global ones (DIFF_AWARE, ALLOW_INLINE_SUPPRESSIONS, SBOM).
 # =============================================================================
-version: 1
+version: 2
+
+security:
+  project: dev-01                      # project that holds the cisd-security repository
+  repository: cisd-security
+  envelope_ref: refs/tags/v2
 
 defaults:
   project: dev-01                      # Azure DevOps project of the app repos
   default_branch: main
+  pipeline: envelope
   ci_branches: [dev, main]
   tools: [gitleaks, semgrep, trivy]
+  image:
+    required: false
+    tools: [trivy-image]
   pool:
     vmImage: ubuntu-latest
   timeout_minutes: 30
@@ -45,18 +63,18 @@ defaults:
   settings:
     DIFF_AWARE: true                   # PR / feature branch: only new findings (diff-aware tools)
     ALLOW_INLINE_SUPPRESSIONS: false   # ignore gitleaks:allow / nosemgrep in app code
+    SBOM: true                         # CycloneDX SBOM of the repo (ci/full) and of the image
     SEMGREP_RULESETS: [p/python]
     TRIVY_REQUIRE_MANIFEST: true
 
 apps:
   - name: dev-01
-    image:                             # source scan -> gate -> build image -> image scan -> gate
-      dockerfile: Dockerfile
-      context: .
+    image:
+      required: true                   # dev-01 ships a container: its pipeline must publish it
 
   - name: dev-02
+    project: dev-02                    # another project: see docs/setup-azure-devops.md (cross-project)
     # repository: payments-api         # if the Azure repo name differs from `name`
-    ci_branches: [develop, main]
 
   - name: dev-03
     extra_tools: [checkov]             # has Terraform / Dockerfiles
@@ -64,4 +82,6 @@ apps:
       SEMGREP_RULESETS: [p/python, p/django]
 
   - name: dev-04
+    pipeline: managed                  # no pipeline of its own yet: security runs the push scan
+    ci_branches: [dev, main]
     # onboarding in audit mode: see policies/repos/dev-04.yaml

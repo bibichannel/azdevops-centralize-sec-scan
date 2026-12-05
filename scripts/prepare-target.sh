@@ -25,6 +25,7 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 require_env SCAN_MODE APP_DIR REPORT_DIR SEC_DIR
+load_scan_settings
 DEFAULT_BRANCH="${DEFAULT_BRANCH:-main}"
 DIFF_AWARE="${DIFF_AWARE:-true}"
 SCAN_TOOLS="${SCAN_TOOLS:-gitleaks semgrep trivy}"
@@ -120,6 +121,8 @@ ci)
       || die "cannot tell which branch of the application repo triggered this run (resources.repositories.app.ref is empty and HEAD $(git rev-parse --short HEAD) is not the tip of a single branch). The CI security pipeline must be triggered by the 'app' repository resource, or run manually with the 'app' resource version set to a branch."
     warn "resources.repositories.app.ref is empty - using '${APP_REF#refs/heads/}' (branch whose tip is the checked-out commit)"
   fi
+  # A tag or other non-branch ref (e.g. a release build of the app pipeline) is
+  # scanned like a feature branch: what is not in the default branch yet.
   BRANCH="${APP_REF#refs/heads/}"
 
   if [[ -n "$APP_VERSION" && "$(git rev-parse HEAD)" != "$APP_VERSION" ]]; then
@@ -173,7 +176,7 @@ PATHSPECS=()
 read -ra TOOLS <<<"$SCAN_TOOLS"
 for tool in "${TOOLS[@]}"; do
   env_file="$SEC_DIR/tools/$tool/tool.env"
-  [[ -f "$env_file" ]] || die "tool '$tool' is not installed in sec-01 (missing $env_file)"
+  [[ -f "$env_file" ]] || die "tool '$tool' is not installed in cisd-security (missing $env_file)"
   files="$(
     # shellcheck disable=SC1090
     source "$env_file"
@@ -188,10 +191,10 @@ if ((${#PATHSPECS[@]} > 0)); then
 fi
 if ((${#SUPPRESSION_FILES[@]} > 0)); then
   for f in "${SUPPRESSION_FILES[@]}"; do
-    warn "ignoring repo-level suppression file '${f}' - request an exception in sec-01/policies instead"
+    warn "ignoring repo-level suppression file '${f}' - request an exception in cisd-security/policies instead"
   done
   git rm --quiet -- "${SUPPRESSION_FILES[@]}"
-  git -c user.name="sec-01 pipeline" -c user.email="sec-01@pipeline.local" \
+  git -c user.name="cisd-security pipeline" -c user.email="cisd-security@pipeline.local" \
     commit --quiet --no-verify -m "ci(security): neutralise repo-level suppression files (local only)"
 fi
 
