@@ -1,0 +1,26 @@
+# =============================================================================
+# Test environment for scripts/quickstart_azure.py
+#
+#   python scripts/quickstart_azure.py                 # preview, changes nothing
+#   python scripts/quickstart_azure.py --apply         # create / update everything
+#   (Windows: py scripts\quickstart_azure.py ...)
+#
+# Repository URLs exactly as Azure DevOps shows them (Clone button); the user
+# name before @ is ignored. Projects and repositories that do not exist yet are
+# created. The security repository's content is REPLACED by this repository
+# configured for the apps below: use a test organisation.
+# =============================================================================
+security_repo: https://trunglk150901@dev.azure.com/trunglk150901/security-centralization/_git/security-centralization
+envelope_tag: v2                       # app pipelines pin refs/tags/v2
+
+apps:
+  - name: app-01                       # appName in the registry (default: repository name)
+    repo: https://trunglk150901@dev.azure.com/trunglk150901/commercial-web-app/_git/app-01
+    image: true                        # builds a container: image stage + deploy stage
+  - name: app-02
+    repo: https://trunglk150901@dev.azure.com/trunglk150901/security-centralization/_git/app-02
+    image: false
+
+options:
+  test_pull_requests: true             # branch test/security-gate with vulnerable code + PR per app
+  queue_runs: true                     # run the app pipelines, full scans and selftest once

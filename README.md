@@ -78,11 +78,14 @@ cisd-security/
 │   ├── generate_pipelines.py      # registry → file generated (+ --check)
 │   ├── compliance_audit.py        # kiểm tra tuân thủ qua REST API
 │   ├── onboard_azure.py           # tạo pipeline + branch policy bằng az CLI
-│   └── configure_checks.py        # gắn Required template check
+│   ├── configure_checks.py        # gắn Required template check
+│   └── quickstart_azure.py        # dựng môi trường test bằng 1 lệnh (REST API, không cần git/az)
 ├── pipelines/                     # selftest, generate, compliance-audit
 ├── errors/                        # CỐ TÌNH để trống (thông báo lỗi của envelope)
 ├── examples/dev-01-pipeline/      # azure-pipelines.yml mẫu cho team app
 ├── examples/dev-01-smoke/         # code "cố tình có lỗi" để thử gate
+├── examples/quickstart-app/       # app mẫu sạch cho quickstart
+├── quickstart/azure-demo.yaml     # cấu hình quickstart (org, repo)
 ├── tests/                         # unit + integration tests (không cần Docker / mạng)
 ├── VERSION                        # version của envelope
 └── docs/
@@ -92,6 +95,7 @@ cisd-security/
 
 | Bạn là | Đọc |
 |---|---|
+| Muốn thử nhanh trên một organization test | [docs/quickstart.md](docs/quickstart.md) (`scripts/quickstart_azure.py`) |
 | Team ứng dụng | [docs/for-app-teams.md](docs/for-app-teams.md) |
 | Security team, cài đặt lần đầu | [docs/setup-azure-devops.md](docs/setup-azure-devops.md) |
 | Thêm app / thêm tool / vận hành | [docs/scaling.md](docs/scaling.md) |
@@ -105,6 +109,9 @@ cisd-security/
 | Lỗi thường gặp | [docs/troubleshooting.md](docs/troubleshooting.md) |
 
 ## Bắt đầu nhanh
+
+Thử nghiệm: `python scripts/quickstart_azure.py --apply` dựng toàn bộ trên organization test chỉ bằng PAT ([docs/quickstart.md](docs/quickstart.md)). Triển khai thật:
+
 
 1. Sửa `security.project` và danh sách `apps` trong `apps/registry.yaml`, rồi chạy `python tasks.py generate && python tasks.py check`.
 2. Push lên Azure Repos với tên `cisd-security`, default branch `main`, rồi tạo tag `v2` (xem [releasing.md](docs/releasing.md)).
