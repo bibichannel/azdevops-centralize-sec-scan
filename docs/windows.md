@@ -1,51 +1,51 @@
-# Làm việc với cisd-security trên Windows
+# Working with cisd-security on Windows
 
-Repo không cần `make`. Mọi tác vụ đều chạy qua `tasks.py` bằng Python:
+The repo does not need `make`. Every task runs through `tasks.py` with Python:
 
-| Thay cho | Trên Windows (PowerShell / cmd) | Trên macOS / Linux |
+| Instead of | On Windows (PowerShell / cmd) | On macOS / Linux |
 |---|---|---|
 | `make generate` | `py tasks.py generate` | `python3 tasks.py generate` |
 | `make check` | `py tasks.py check` | `python3 tasks.py check` |
 | `make test` | `py tasks.py test` | `python3 tasks.py test` |
 
-Nếu máy dùng `python` thay vì launcher `py`, chỉ cần thay `py` bằng `python`.
+If your machine uses `python` instead of the `py` launcher, just replace `py` with `python`.
 
-## Cách 1: Có Python trên máy (khuyến nghị)
+## Option 1: Python on your machine (recommended)
 
-Chỉ cần **Python ≥ 3.9** và thư viện **PyYAML**. Không cần quyền admin:
+You need only **Python ≥ 3.9** and the **PyYAML** library. No admin rights required:
 
-1. **Cài Python** theo một trong các cách sau, tuỳ chính sách công ty:
-   - Company Portal / Software Center (nếu IT có cung cấp).
-   - Microsoft Store: "Python 3.12". Cách này cài cho riêng user, không cần admin.
+1. **Install Python** in one of these ways, depending on company policy:
+   - Company Portal / Software Center (if IT provides it).
+   - Microsoft Store: "Python 3.12". This installs for the current user only, no admin needed.
    - `winget install Python.Python.3.12 --scope user`.
-   - Hoặc bản cài từ python.org, chọn *Install for current user only*.
-2. **Cài PyYAML** cho user hiện tại:
+   - Or the installer from python.org, choosing *Install for current user only*.
+2. **Install PyYAML** for the current user:
    ```powershell
    py -m pip install --user -r scripts/requirements.txt
-   # nếu đi qua proxy công ty:
+   # behind a corporate proxy:
    py -m pip install --user -r scripts/requirements.txt --proxy http://<proxy>:<port>
    ```
-3. **Chạy:**
+3. **Run:**
    ```powershell
    py tasks.py generate
    py tasks.py check
    ```
 
-Trên Windows, `py tasks.py test` chạy được các test của gate và generator. Các test cần bash và git (giả lập agent Linux) sẽ tự skip. Chúng vẫn chạy đầy đủ trong pipeline `selftest` trên Azure.
+On Windows, `py tasks.py test` runs the gate and generator tests. Tests that need bash and git (simulating a Linux agent) skip themselves. They still run in full in the `selftest` pipeline on Azure.
 
-## Cách 2: Không cài được Python, chạy generator trên Azure
+## Option 2: Python cannot be installed, run the generator on Azure
 
-1. Tạo pipeline `cisd-security-generate` từ `/pipelines/generate.yml`. Chỉ cần làm một lần.
-2. Sửa `apps/registry.yaml` trên một branch (có thể sửa ngay trên web của Azure Repos hoặc GitHub), rồi push.
-3. Chạy tay `cisd-security-generate` trên branch đó.
-4. Tải artifact `generated-apps`. Copy thư mục `apps/` và `modules/generated/` trong đó đè vào repo, hoặc chạy `git apply generated.patch`.
-5. Commit và push. Pipeline `selftest` sẽ xác nhận mọi thứ đã đồng bộ.
+1. Create the pipeline `cisd-security-generate` from `/pipelines/generate.yml`. This is needed only once.
+2. Edit `apps/registry.yaml` on a branch (you can edit it directly in the Azure Repos or GitHub web UI), then push.
+3. Run `cisd-security-generate` manually on that branch.
+4. Download the `generated-apps` artifact. Copy its `apps/` and `modules/generated/` directories over the repo, or run `git apply generated.patch`.
+5. Commit and push. The `selftest` pipeline confirms everything is in sync.
 
-Pipeline này không push code, nên build service không cần quyền ghi vào cisd-security.
+This pipeline does not push code, so the build service does not need write access to cisd-security.
 
-## Lưu ý khi commit từ Windows
+## Notes when committing from Windows
 
-- **Line ending:** file `.gitattributes` của repo ép mọi file về **LF**. Nếu file `.sh` hoặc `tool.env` bị lưu với CRLF, bash trên agent Linux sẽ báo lỗi `$'\r': command not found`. Nên dùng VS Code hoặc editor tôn trọng `.gitattributes` và `.editorconfig`. Nếu đã lỡ commit file CRLF, chạy `git add --renormalize .` rồi commit lại.
-- **Quyền thực thi:** Windows không có bit `+x`. Pipeline luôn gọi script bằng `bash "<file>.sh"`, nên script mới thêm từ Windows vẫn chạy được.
-- **Onboarding:** `scripts/onboard_azure.py` chạy được trên Windows nếu đã cài Azure CLI (`az`). Nếu không cài được `az`, làm theo các bước thủ công trong [setup-azure-devops.md](setup-azure-devops.md).
-- **Compliance audit / Required template check:** `scripts/compliance_audit.py` và `scripts/configure_checks.py` chỉ cần Python + PyYAML (không cần `az`). Trong PowerShell: `$env:AZURE_DEVOPS_EXT_PAT = "<PAT>"; py scripts\compliance_audit.py --org https://dev.azure.com/<org>`.
+- **Line endings:** the repo's `.gitattributes` forces every file to **LF**. If a `.sh` or `tool.env` file is saved with CRLF, bash on the Linux agent reports `$'\r': command not found`. Use VS Code or an editor that honours `.gitattributes` and `.editorconfig`. If you already committed a CRLF file, run `git add --renormalize .` and commit again.
+- **Execute permission:** Windows has no `+x` bit. The pipeline always calls scripts as `bash "<file>.sh"`, so scripts added from Windows still run.
+- **Onboarding:** `scripts/onboard_azure.py` runs on Windows if the Azure CLI (`az`) is installed. If `az` cannot be installed, follow the manual steps in [setup-azure-devops.md](setup-azure-devops.md).
+- **Compliance audit / Required template check:** `scripts/compliance_audit.py` and `scripts/configure_checks.py` need only Python + PyYAML (no `az`). In PowerShell: `$env:AZURE_DEVOPS_EXT_PAT = "<PAT>"; py scripts\compliance_audit.py --org https://dev.azure.com/<org>`.

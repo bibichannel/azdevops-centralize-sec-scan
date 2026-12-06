@@ -1,30 +1,30 @@
-# Smoke test cho security gate
+# Security gate smoke test
 
-Code ở đây **cố tình có lỗi**. Dùng nó để xác nhận pipeline thực sự chặn được merge. **Không merge** các file này vào `main` của dev-01.
+The code here is **intentionally vulnerable**. Use it to confirm the pipeline really blocks merges. **Do not merge** these files into dev-01's `main`.
 
-| File | Lỗi | Tool | Kết quả mong đợi |
+| File | Issue | Tool | Expected result |
 |---|---|---|---|
 | `requirements.txt` | `PyYAML==5.3` (CVE-2020-14343, CRITICAL) | Trivy | blocking |
-| `app.py` | `subprocess.run(..., shell=True)` với input người dùng | Semgrep (`p/python`) | blocking (ERROR) |
-| `app.py` | `eval()` với input động | Semgrep (rule `cisd.python.eval-exec-on-dynamic-input`) | blocking |
-| `app.py` | `requests.get` không có timeout | Semgrep (rule `cisd.python.requests-without-timeout`) | warning |
-| `.semgrepignore` | cố gắng tắt Semgrep | prepare-target | bị bỏ qua, có warning |
-| secret giả (tự tạo, xem dưới) | token dạng GitHub PAT | Gitleaks | blocking |
+| `app.py` | `subprocess.run(..., shell=True)` with user input | Semgrep (`p/python`) | blocking (ERROR) |
+| `app.py` | `eval()` on dynamic input | Semgrep (rule `cisd.python.eval-exec-on-dynamic-input`) | blocking |
+| `app.py` | `requests.get` without a timeout | Semgrep (rule `cisd.python.requests-without-timeout`) | warning |
+| `.semgrepignore` | tries to turn Semgrep off | prepare-target | ignored, with a warning |
+| fake secret (generated, see below) | GitHub PAT-shaped token | Gitleaks | blocking |
 
-## Cách dùng
+## Usage
 
 ```bash
-# trong clone của dev-01
+# in a clone of dev-01
 git checkout dev && git checkout -b test/security-gate
 cp -r <cisd-security>/examples/dev-01-smoke/. smoke/
-# tạo một secret GIẢ nhưng đúng định dạng (không bao giờ dùng token thật):
+# create a FAKE secret with the right format (never use a real token):
 python3 -c "import secrets,string; print('GITHUB_TOKEN = \"ghp_' + ''.join(secrets.choice(string.ascii_letters+string.digits) for _ in range(36)) + '\"')" > smoke/settings.py
 git add smoke && git commit -m "test: security gate smoke test"
 git push -u origin test/security-gate
 ```
 
-Sau đó tạo PR từ `test/security-gate` vào `main`. Policy *Security gate* phải **fail** và nút Complete bị khoá. Nếu dev-01 đã dùng envelope (`examples/dev-01-pipeline/`), run của pipeline app trên nhánh này cũng fail ở stage **Security - source** và không build. Kiểm tra xong thì abandon PR và xoá nhánh.
+Then create a PR from `test/security-gate` into `main`. The *Security gate* policy must **fail** and the Complete button must be locked. If dev-01 already uses the envelope (`examples/dev-01-pipeline/`), the app pipeline's run on this branch also fails at stage **Security - source** and does not build. When you are done, abandon the PR and delete the branch.
 
-`Dockerfile` cố tình dùng base image cũ: build nó trong pipeline app và publish bằng `save-image` thì stage **Security - image** phải fail.
+The `Dockerfile` intentionally uses an old base image: build it in the app pipeline and publish it with `save-image`, and the **Security - image** stage must fail.
 
-File `.semgrepignore` (ở bất kỳ cấp thư mục nào) sẽ bị pipeline bỏ qua. Trong summary của run phải có mục *Repository-level suppression files were ignored*.
+`.semgrepignore` files (at any directory level) are ignored by the pipeline. The run summary must include the section *Repository-level suppression files were ignored*.

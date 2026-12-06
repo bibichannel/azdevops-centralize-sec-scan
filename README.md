@@ -1,142 +1,142 @@
-# cisd-security — Security modules cho pipeline Azure DevOps
+# cisd-security — Security modules for Azure DevOps pipelines
 
-Repository do **Security / DevSecOps team** quản lý. Repo cung cấp các **module scan + security gate** mà pipeline của mọi team ứng dụng phải dùng, cùng các cơ chế kiểm tra để biết chắc là họ đang dùng.
+This repository is owned by the **Security / DevSecOps team**. It provides the **scan modules and security gates** that every application team's pipeline must use, plus the checks that prove they actually use them.
 
-Security team **không quan tâm team ứng dụng build thế nào**. Team ứng dụng tự viết build/deploy (có image hay không cũng được), và pipeline của họ `extends` **envelope** của repo này. Envelope tự chèn các stage bảo mật vào trước và sau phần của họ. Cái gì được scan và gate chặt đến đâu thì do repo này quyết định lúc chạy, không phải do pipeline của team.
+The security team **does not care how application teams build**. Application teams write their own build/deploy (with or without an image), and their pipeline `extends` this repo's **envelope**. The envelope inserts the security stages before and after their stages. What gets scanned and how strict the gates are is decided by this repo at run time, not by the team's pipeline.
 
-## Mô hình
+## Model
 
 ```
-                     azure-pipelines.yml  (repo của team app, team tự sở hữu)
-                     extends: templates/envelope.yml@security   (pin refs/tags/v2)
+                     azure-pipelines.yml  (app team's repo, owned by the team)
+                     extends: templates/envelope.yml@security   (pinned to refs/tags/v2)
                                          │
    ┌─────────────────────────────────────▼──────────────────────────────────────┐
-   │ security_source ──► buildStages của team ──► security_image ──► deployStages │
-   │  scan source + gate      (dependsOn +          scan image +      (chỉ chạy khi│
-   │  (luôn chạy đầu tiên)     condition bị bọc)     SBOM + gate       cả 2 gate pass)│
+   │ security_source ──► team buildStages ──► security_image ──► deployStages     │
+   │  source scan + gate     (dependsOn +          image scan +      (run only when│
+   │  (always runs first)     condition wrapped)   SBOM + gate       both gates pass)│
    └──────────────────────────────────────────────────────────────────────────────┘
-            ▲ tools, settings, ngưỡng, exception, kill switch: đọc lúc chạy từ repo này
+            ▲ tools, settings, thresholds, exceptions, kill switches: read at run time from this repo
 
-   Lớp bảo vệ khác (team app không sửa được):
-     sec-<app>-pr     PR gate (Build Validation, Required), YAML nằm trong repo này
-     sec-<app>-full   full scan hằng tuần
-     compliance audit  hằng ngày: pipeline nào không dùng envelope / bị sửa / repo chưa đăng ký
-     Required template check  trên environment / service connection: không extends envelope = không deploy được
+   Other layers of protection (app teams cannot change them):
+     sec-<app>-pr     PR gate (Build Validation, Required), YAML lives in this repo
+     sec-<app>-full   weekly full scan
+     compliance audit  daily: pipelines that do not use the envelope / were modified / unregistered repos
+     Required template check  on environments / service connections: no envelope = no deployment
 ```
 
-| Lớp | Chặn cái gì | Ai sở hữu YAML |
+| Layer | What it blocks | Who owns the YAML |
 |---|---|---|
-| Envelope (`templates/envelope.yml`) | Build/deploy khi code hoặc image có lỗi bảo mật | Security (template), team app (phần build/deploy) |
-| `sec-<app>-pr` + Build Validation | **Merge** vào default branch | Security |
-| Required reviewer trên `/azure-pipelines.yml` | Sửa pipeline của app mà không có Security duyệt | Security (branch policy) |
-| Required template check | Deploy bằng pipeline không extends envelope | Security (check trên resource) |
-| Compliance audit | Phát hiện drift, repo mới chưa onboard, envelope cũ | Security |
-| `sec-<app>-ci` (`pipeline: managed`) | Scan push cho app **chưa có** pipeline riêng | Security |
+| Envelope (`templates/envelope.yml`) | Build/deploy when code or image has security issues | Security (template), app team (build/deploy part) |
+| `sec-<app>-pr` + Build Validation | **Merging** into the default branch | Security |
+| Required reviewer on `/azure-pipelines.yml` | Changing the app's pipeline without Security approval | Security (branch policy) |
+| Required template check | Deploying with a pipeline that does not extend the envelope | Security (check on the resource) |
+| Compliance audit | Detects drift, new repos not yet onboarded, old envelopes | Security |
+| `sec-<app>-ci` (`pipeline: managed`) | Scans pushes for apps that **do not yet have** their own pipeline | Security |
 
-## Bộ tool mặc định
+## Default tools
 
-| Tool | Mục đích | Gate mặc định |
+| Tool | Purpose | Default gate |
 |---|---|---|
-| Gitleaks | Secret scanning (git history) | Bất kỳ secret nào → **FAIL** |
+| Gitleaks | Secret scanning (git history) | Any secret → **FAIL** |
 | Semgrep | SAST | `ERROR` → **FAIL**, `WARNING` → warning |
 | Trivy | Dependency / SCA | `CRITICAL` → **FAIL**, `HIGH` → warning |
-| Checkov *(tuỳ chọn)* | IaC misconfiguration (SARIF plugin) | chỉ warning |
-| Trivy image | CVE + secret trong container image | `CRITICAL` có bản vá hoặc secret → **FAIL** |
-| SBOM (Trivy CycloneDX) | Danh mục thành phần của repo và image | không gate, publish kèm report |
+| Checkov *(optional)* | IaC misconfiguration (SARIF plugin) | warning only |
+| Trivy image | CVEs + secrets in the container image | `CRITICAL` with a fix, or a secret → **FAIL** |
+| SBOM (Trivy CycloneDX) | Component inventory of the repo and the image | no gate, published with the reports |
 
-## Cấu trúc thư mục
+## Directory layout
 
 ```
 cisd-security/
 ├── templates/
-│   ├── envelope.yml               # template mọi pipeline của app phải extends
-│   └── security-scan.yml          # template của các pipeline do security sở hữu (pr / full / ci)
-├── modules/                       # các khối dựng envelope (và dùng chung với security-scan.yml)
-│   ├── source-scan-job.yml        # job scan source + gate
-│   ├── image-scan-job.yml         # job scan image + SBOM + gate
-│   ├── vars.yml                   # biến của job security (vô hiệu hoá env bị tiêm vào)
-│   ├── steps/resolve.yml          # đọc registry + switches lúc chạy
-│   ├── steps/gate.yml             # gate + publish report
-│   ├── steps/save-image.yml       # DÀNH CHO TEAM APP: lưu image thành artifact
-│   └── generated/*-tools.yml      # GENERATED: 1 step / scanner
+│   ├── envelope.yml               # template every app pipeline must extend
+│   └── security-scan.yml          # template for the security-owned pipelines (pr / full / ci)
+├── modules/                       # building blocks of the envelope (shared with security-scan.yml)
+│   ├── source-scan-job.yml        # source scan + gate job
+│   ├── image-scan-job.yml         # image scan + SBOM + gate job
+│   ├── vars.yml                   # security job variables (neutralise injected env)
+│   ├── steps/resolve.yml          # reads registry + switches at run time
+│   ├── steps/gate.yml             # gate + publish reports
+│   ├── steps/save-image.yml       # FOR APP TEAMS: save the image as an artifact
+│   └── generated/*-tools.yml      # GENERATED: one step per scanner
 ├── apps/
-│   ├── registry.yaml              # NGUỒN DUY NHẤT: app nào, scan gì, có bắt buộc image không
+│   ├── registry.yaml              # SINGLE SOURCE OF TRUTH: which apps, what to scan, image required or not
 │   └── <app>/                     # GENERATED: security-pr/full(/ci).yml, app-pipeline.yml (starter)
 ├── policies/
-│   ├── security-gates.yaml        # ngưỡng từng tool
-│   ├── repos/<app>.yaml           # override theo app
-│   ├── exceptions.yaml, exceptions/<app>.yaml   # exception có hạn (≤ 90 ngày)
-│   ├── switches.yaml              # kill switch có hạn (≤ 30 ngày)
-│   └── compliance.yaml            # cấu hình compliance audit
+│   ├── security-gates.yaml        # per-tool thresholds
+│   ├── repos/<app>.yaml           # per-app overrides
+│   ├── exceptions.yaml, exceptions/<app>.yaml   # time-boxed exceptions (≤ 90 days)
+│   ├── switches.yaml              # time-boxed kill switches (≤ 30 days)
+│   └── compliance.yaml            # compliance audit configuration
 ├── tools/                         # scanner plugins (tool.env + run.sh)
 ├── scripts/
-│   ├── resolve_app.py             # registry → tools/settings của app lúc chạy (+ kiểm tra danh tính repo)
-│   ├── prepare-target.sh          # commit cần scan, range, vô hiệu hoá file suppress
-│   ├── prepare-image-scan.sh      # kiểm tra artifact image (sha256)
-│   ├── run-tool.sh, sbom.sh       # chạy plugin / sinh SBOM
-│   ├── security_gate.py           # gate trung tâm (+ switches, metrics.json)
-│   ├── generate_pipelines.py      # registry → file generated (+ --check)
-│   ├── compliance_audit.py        # kiểm tra tuân thủ qua REST API
-│   ├── onboard_azure.py           # tạo pipeline + branch policy bằng az CLI
-│   ├── configure_checks.py        # gắn Required template check
-│   └── quickstart_azure.py        # dựng môi trường test bằng 1 lệnh (REST API, không cần git/az)
+│   ├── resolve_app.py             # registry → the app's tools/settings at run time (+ repo identity check)
+│   ├── prepare-target.sh          # commit to scan, range, neutralise suppression files
+│   ├── prepare-image-scan.sh      # verify the image artifact (sha256)
+│   ├── run-tool.sh, sbom.sh       # run a plugin / generate the SBOM
+│   ├── security_gate.py           # central gate (+ switches, metrics.json)
+│   ├── generate_pipelines.py      # registry → generated files (+ --check)
+│   ├── compliance_audit.py        # compliance checks via the REST API
+│   ├── onboard_azure.py           # create pipelines + branch policies with the az CLI
+│   ├── configure_checks.py        # attach the Required template check
+│   └── quickstart_azure.py        # set up a test environment with one command (REST API, no git/az needed)
 ├── pipelines/                     # selftest, generate, compliance-audit
-├── errors/                        # CỐ TÌNH để trống (thông báo lỗi của envelope)
-├── examples/dev-01-pipeline/      # azure-pipelines.yml mẫu cho team app
-├── examples/dev-01-smoke/         # code "cố tình có lỗi" để thử gate
-├── examples/quickstart-app/       # app mẫu sạch cho quickstart
-├── quickstart/azure-demo.yaml     # cấu hình quickstart (org, repo)
-├── tests/                         # unit + integration tests (không cần Docker / mạng)
-├── VERSION                        # version của envelope
+├── errors/                        # INTENTIONALLY empty (envelope error messages)
+├── examples/dev-01-pipeline/      # sample azure-pipelines.yml for app teams
+├── examples/dev-01-smoke/         # "intentionally vulnerable" code to try the gates
+├── examples/quickstart-app/       # clean sample app for the quickstart
+├── quickstart/azure-demo.yaml     # quickstart configuration (org, repos)
+├── tests/                         # unit + integration tests (no Docker / network needed)
+├── VERSION                        # envelope version
 └── docs/
 ```
 
-## Tài liệu
+## Documentation
 
-| Bạn là | Đọc |
+| You are / want to | Read |
 |---|---|
-| Muốn thử nhanh trên một organization test | [docs/quickstart.md](docs/quickstart.md) (`scripts/quickstart_azure.py`) |
-| Team ứng dụng | [docs/for-app-teams.md](docs/for-app-teams.md) |
-| Security team, cài đặt lần đầu | [docs/setup-azure-devops.md](docs/setup-azure-devops.md) |
-| Thêm app / thêm tool / vận hành | [docs/scaling.md](docs/scaling.md) |
-| Ngưỡng, exception, kill switch, chống bypass | [docs/security-gates.md](docs/security-gates.md) |
-| Image | [docs/image-scanning.md](docs/image-scanning.md) |
+| Try it quickly on a test organization | [docs/quickstart.md](docs/quickstart.md) (`scripts/quickstart_azure.py`) |
+| An application team | [docs/for-app-teams.md](docs/for-app-teams.md) |
+| The security team, first-time setup | [docs/setup-azure-devops.md](docs/setup-azure-devops.md) |
+| Add apps / add tools / operate | [docs/scaling.md](docs/scaling.md) |
+| Thresholds, exceptions, kill switches, bypass prevention | [docs/security-gates.md](docs/security-gates.md) |
+| Images | [docs/image-scanning.md](docs/image-scanning.md) |
 | Compliance audit | [docs/compliance.md](docs/compliance.md) |
 | Required template check | [docs/required-template-check.md](docs/required-template-check.md) |
-| Phát hành envelope (tag, nâng version) | [docs/releasing.md](docs/releasing.md) |
-| Vì sao thiết kế như vậy | [docs/design-decisions.md](docs/design-decisions.md) |
-| Windows, không có make | [docs/windows.md](docs/windows.md) |
-| Self-hosted agent | [docs/self-hosted-agents.md](docs/self-hosted-agents.md) |
-| Lỗi thường gặp | [docs/troubleshooting.md](docs/troubleshooting.md) |
+| Release the envelope (tags, version bumps) | [docs/releasing.md](docs/releasing.md) |
+| Why it is designed this way | [docs/design-decisions.md](docs/design-decisions.md) |
+| Windows, no make | [docs/windows.md](docs/windows.md) |
+| Self-hosted agents | [docs/self-hosted-agents.md](docs/self-hosted-agents.md) |
+| Common errors | [docs/troubleshooting.md](docs/troubleshooting.md) |
 
-## Bắt đầu nhanh
+## Quick start
 
-Thử nghiệm: `python scripts/quickstart_azure.py --apply` dựng toàn bộ trên organization test chỉ bằng PAT ([docs/quickstart.md](docs/quickstart.md)). Triển khai thật:
+To try it out: `python scripts/quickstart_azure.py --apply` sets everything up on a test organization with only a PAT ([docs/quickstart.md](docs/quickstart.md)). For a real rollout:
 
 
-1. Sửa `security.project` và danh sách `apps` trong `apps/registry.yaml`, rồi chạy `python tasks.py generate && python tasks.py check`.
-2. Push lên Azure Repos với tên `cisd-security`, default branch `main`, rồi tạo tag `v2` (xem [releasing.md](docs/releasing.md)).
-3. Onboard từng app: `python scripts/onboard_azure.py --org https://dev.azure.com/<org> --app dev-01 --pipeline-reviewers <email nhóm security>` (xem trước), thêm `--apply` để thực thi.
-4. Team app commit `apps/<app>/app-pipeline.yml` thành `azure-pipelines.yml` ở root repo của họ và thay phần build/deploy.
-5. Gắn Required template check lên environment / service connection: `python scripts/configure_checks.py ...` ([hướng dẫn](docs/required-template-check.md)).
-6. Tạo pipeline `pipelines/compliance-audit.yml` (chạy hằng ngày) và `pipelines/selftest.yml` (Build Validation của repo này).
+1. Edit `security.project` and the `apps` list in `apps/registry.yaml`, then run `python tasks.py generate && python tasks.py check`.
+2. Push to Azure Repos as `cisd-security` with default branch `main`, then create the tag `v2` (see [releasing.md](docs/releasing.md)).
+3. Onboard each app: `python scripts/onboard_azure.py --org https://dev.azure.com/<org> --app dev-01 --pipeline-reviewers <security group email>` (preview), add `--apply` to execute.
+4. The app team commits `apps/<app>/app-pipeline.yml` as `azure-pipelines.yml` at the root of their repo and replaces the build/deploy part.
+5. Attach the Required template check to environments / service connections: `python scripts/configure_checks.py ...` ([guide](docs/required-template-check.md)).
+6. Create the pipelines `pipelines/compliance-audit.yml` (runs daily) and `pipelines/selftest.yml` (Build Validation for this repo).
 
-## Phát triển
+## Development
 
-Không cần `make`. Cần Python ≥ 3.9 và PyYAML (`pip install -r scripts/requirements.txt`). Trên Windows, thay `python` bằng `py` ([docs/windows.md](docs/windows.md)).
+No `make` needed. Requires Python ≥ 3.9 and PyYAML (`pip install -r scripts/requirements.txt`). On Windows, use `py` instead of `python` ([docs/windows.md](docs/windows.md)).
 
 ```bash
-python tasks.py generate   # sau khi sửa apps/registry.yaml hoặc thêm tool
-python tasks.py check      # registry, tools, policies, exceptions, switches, file generated đồng bộ
-python tasks.py test       # unit/integration tests (test bash tự skip trên Windows)
-python tasks.py lint       # shellcheck (skip nếu chưa cài)
+python tasks.py generate   # after editing apps/registry.yaml or adding a tool
+python tasks.py check      # registry, tools, policies, exceptions, switches, generated files in sync
+python tasks.py test       # unit/integration tests (bash tests skip themselves on Windows)
+python tasks.py lint       # shellcheck (skipped if not installed)
 ```
 
-## Nguyên tắc thiết kế
+## Design principles
 
-- **Team app sở hữu build, Security sở hữu scan.** Pipeline của app chỉ truyền `appName`. Tool, settings, ngưỡng, exception và kill switch đều được đọc lúc chạy từ repo này. `appName` được đối chiếu với repo đang chạy, nên app này không mượn được cấu hình lỏng hơn của app khác.
-- **Fail closed:** scanner lỗi, thiếu report, report hỏng, tool chưa có policy, app chưa đăng ký đều làm gate fail. Kill switch cũng không tắt được hành vi này.
-- **Scan đúng thứ sẽ được merge / deploy:** PR gate scan `refs/pull/<id>/merge`; stage image scan đúng file image mà build publish (kiểm tra sha256), và deploy nên dùng lại chính file đó.
-- **Không có đường bypass từ repo app:** file ignore của tool bị vô hiệu hoá, comment inline bị bỏ qua, biến môi trường bị tiêm vào bị ghi đè. Exception và switch chỉ khai báo được ở repo này, có người duyệt và có hạn.
-- **Tin nhưng kiểm tra:** envelope không phải sandbox trước một người cố ý phá. Vì vậy có thêm PR gate do security sở hữu, required reviewer trên file pipeline, Required template check và compliance audit hằng ngày.
-- **Pin mọi thứ:** app pin envelope theo tag; mỗi tool pin image. Gate từ chối `:latest`.
+- **App teams own the build, Security owns the scans.** The app pipeline passes only `appName`. Tools, settings, thresholds, exceptions and kill switches are all read at run time from this repo. `appName` is checked against the running repo, so one app cannot borrow another app's looser configuration.
+- **Fail closed:** a scanner error, a missing report, a corrupt report, a tool without a policy, or an unregistered app all fail the gate. Kill switches cannot turn this behaviour off either.
+- **Scan exactly what will be merged / deployed:** the PR gate scans `refs/pull/<id>/merge`; the image stage scans exactly the image file the build published (sha256 verified), and deployment should reuse that same file.
+- **No bypass from the app repo:** tool ignore files are neutralised, inline comments are ignored, injected environment variables are overwritten. Exceptions and switches can only be declared in this repo, with an approver and an expiry date.
+- **Trust but verify:** the envelope is not a sandbox against someone who deliberately tries to break it. That is why there is also a security-owned PR gate, a required reviewer on the pipeline file, the Required template check and a daily compliance audit.
+- **Pin everything:** apps pin the envelope by tag; each tool pins its image. The gate rejects `:latest`.

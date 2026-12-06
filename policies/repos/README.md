@@ -1,8 +1,8 @@
 # Per-app policy overrides
 
-File `policies/repos/<app>.yaml` (trong đó `<app>` là `name` trong `apps/registry.yaml`) được merge đè lên `policies/security-gates.yaml` cho riêng app đó. Chỉ có thể override 3 mục: `enforcement`, `tools.<tool>.*` và `max_annotations`. Các quy tắc về exception (thời hạn tối đa, bắt buộc fingerprint) luôn áp dụng chung cho mọi app.
+`policies/repos/<app>.yaml` (where `<app>` is the `name` in `apps/registry.yaml`) is merged over `policies/security-gates.yaml` for that app only. Only 3 sections can be overridden: `enforcement`, `tools.<tool>.*` and `max_annotations`. The exception rules (maximum validity, mandatory fingerprint) always apply to every app.
 
-Ví dụ: onboard một repo legacy ở chế độ audit trong 2 tuần đầu.
+Example: onboard a legacy repo in audit mode for the first 2 weeks.
 
 ```yaml
 version: 1
@@ -14,4 +14,4 @@ tools:
     unfixed_is_warning: true
 ```
 
-Override được hiển thị trong summary của mỗi lần chạy (dòng *Policy override*).
+Overrides are shown in the summary of every run (the *Policy override* line).

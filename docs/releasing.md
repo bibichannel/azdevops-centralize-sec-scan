@@ -1,35 +1,35 @@
-# Phát hành envelope
+# Releasing the envelope
 
-Pipeline của các app pin envelope theo **tag** (`ref: refs/tags/v2`), không theo `main`. Nhờ vậy một thay đổi trên `main` của cisd-security không làm hỏng pipeline của mọi team cùng lúc, và các check biết chính xác bản nào được phép.
+App pipelines pin the envelope by **tag** (`ref: refs/tags/v2`), not by `main`. That way a change on `main` of cisd-security cannot break every team's pipeline at once, and the checks know exactly which versions are allowed.
 
-## Thứ gì theo tag, thứ gì áp dụng ngay
+## What follows the tag, what applies immediately
 
-| Thay đổi | Áp dụng cho app khi nào |
+| Change | When it applies to apps |
 |---|---|
-| `templates/`, `modules/`, `scripts/`, `tools/` (logic scan, image và config của scanner) | Khi app chuyển sang tag mới |
-| `apps/registry.yaml`, `policies/` (tool bật/tắt, settings, ngưỡng, exception, kill switch) | **Ngay lần chạy tiếp theo** sau khi merge vào `main` |
-| `apps/<app>/security-*.yml` (pipeline do security sở hữu) | Ngay sau khi merge vào `main` |
+| `templates/`, `modules/`, `scripts/`, `tools/` (scan logic, scanner images and configuration) | When the app moves to the new tag |
+| `apps/registry.yaml`, `policies/` (tools on/off, settings, thresholds, exceptions, kill switches) | **On the next run** after merging into `main` |
+| `apps/<app>/security-*.yml` (security-owned pipelines) | Right after merging into `main` |
 
-Cách làm: job bảo mật checkout cisd-security tại tag mà app pin (code), rồi `scripts/load-config.sh` fetch **chỉ** `apps/registry.yaml` và `policies/` từ `main` (biến `CISD_CONFIG_REF`). Nhờ vậy một exception mới hay một kill switch có hiệu lực ngay, không cần chờ các team đổi tag.
+How it works: the security job checks out cisd-security at the tag the app pins (code), then `scripts/load-config.sh` fetches **only** `apps/registry.yaml` and `policies/` from `main` (variable `CISD_CONFIG_REF`). That way a new exception or kill switch takes effect immediately, without waiting for teams to change their tag.
 
-Hệ quả cần nhớ:
-- **Không đổi schema cấu hình mà không phát hành bản mới.** Nếu `registry.yaml` hoặc `security-gates.yaml` trên `main` có `version` mà release cũ không hiểu, `resolve_app.py` dùng cấu hình đi kèm release đó (có warning) thay vì làm hỏng mọi pipeline. Khi đó exception/switch mới không có hiệu lực với app còn dùng tag cũ.
-- **Chỉ bật tool mới cho app đã dùng release có tool đó.** Cấu hình trên `main` bật một tool mà tag của app chưa có thì job bảo mật fail (fail closed, thông báo `unknown tool`).
-- Nếu job không fetch được `main` (thiếu quyền), nó dùng cấu hình của tag và ghi warning.
+Consequences to keep in mind:
+- **Do not change the configuration schema without a new release.** If `registry.yaml` or `security-gates.yaml` on `main` has a `version` an old release does not understand, `resolve_app.py` uses the configuration shipped with that release (with a warning) instead of breaking every pipeline. New exceptions/switches then do not apply to apps still on the old tag.
+- **Only enable a new tool for apps on a release that has that tool.** If the configuration on `main` enables a tool the app's tag does not have, the security job fails (fail closed, message `unknown tool`).
+- If the job cannot fetch `main` (missing permission), it uses the tag's configuration and logs a warning.
 
-## Quy trình phát hành bản mới
+## Releasing a new version
 
-1. PR vào `main` → `selftest` pass → **2 reviewer** của Security team duyệt (branch policy, xem [setup-azure-devops.md](setup-azure-devops.md#6-bảo-vệ-chính-cisd-security)).
-2. Tăng `VERSION` và `CISD_ENVELOPE_VERSION` trong `templates/envelope.yml` (test kiểm tra hai giá trị trùng nhau).
-3. Thử với một app: tạo pipeline tạm trỏ `ref: refs/heads/<nhánh>` hoặc tag thử `v3-rc1`.
-4. Tạo tag: `git tag v3 && git push origin v3`. Chỉ Security team có quyền tạo tag (**Repos → cisd-security → Security → Create tag**).
-5. Thêm vào `policies/compliance.yaml`: `allowed_envelope_refs: [refs/tags/v2, refs/tags/v3]`, `allowed_envelope_versions: ["2.0.0", "3.0.0"]`.
-6. Thêm required template thứ hai (`refs/tags/v3`) vào environment / service connection.
-7. Sửa `security.envelope_ref` trong registry → `python tasks.py generate` để starter mới trỏ `v3`; thông báo các team đổi `ref`.
-8. Hết hạn chuyển đổi: bỏ `v2` khỏi compliance và khỏi Required template check. Compliance audit sẽ liệt kê các app còn dùng `v2`.
+1. PR into `main` → `selftest` passes → **2 reviewers** from the Security team approve (branch policy, see [setup-azure-devops.md](setup-azure-devops.md#6-protect-cisd-security-itself)).
+2. Bump `VERSION` and `CISD_ENVELOPE_VERSION` in `templates/envelope.yml` (a test checks that the two match).
+3. Try it with one app: create a temporary pipeline pointing to `ref: refs/heads/<branch>` or a trial tag `v3-rc1`.
+4. Create the tag: `git tag v3 && git push origin v3`. Only the Security team may create tags (**Repos → cisd-security → Security → Create tag**).
+5. Add to `policies/compliance.yaml`: `allowed_envelope_refs: [refs/tags/v2, refs/tags/v3]`, `allowed_envelope_versions: ["2.0.0", "3.0.0"]`.
+6. Add a second required template (`refs/tags/v3`) to the environments / service connections.
+7. Update `security.envelope_ref` in the registry → `python tasks.py generate` so new starters point to `v3`; tell the teams to change their `ref`.
+8. When the transition period ends: remove `v2` from compliance and from the Required template check. The compliance audit lists the apps still on `v2`.
 
-## Bản vá khẩn
+## Emergency fixes
 
-Lỗi làm hỏng pipeline của mọi app:
-- Nếu lỗi nằm ở scanner (false positive hàng loạt, image hỏng): dùng **kill switch** ([security-gates.md](security-gates.md#kill-switch)), không cần phát hành.
-- Nếu lỗi nằm ở template/script: sửa trên `main`, rồi dời tag hiện tại (`git tag -f v2 <commit> && git push -f origin v2`). Ghi rõ trong PR. Tag dời lại không đổi được lịch sử các run cũ, nhưng run mới sẽ dùng bản vá.
+A bug that breaks every app's pipeline:
+- If the problem is in a scanner (mass false positives, broken image): use a **kill switch** ([security-gates.md](security-gates.md#5-kill-switch)); no release needed.
+- If the problem is in a template/script: fix it on `main`, then move the current tag (`git tag -f v2 <commit> && git push -f origin v2`). Say so clearly in the PR. Moving the tag does not change the history of old runs, but new runs use the fix.

@@ -1,95 +1,95 @@
 # Troubleshooting
 
-### PR hiện "1 required check not yet run", build không bao giờ chạy
-- Pipeline YAML chưa nằm trên **default branch** của cisd-security. Hãy merge vào `main`.
-- Pipeline chưa được permit dùng resource dev-01: mở run đang chờ và bấm **Permit**.
-- PR đang ở trạng thái **Draft**: draft PR không trigger Build Validation.
+### The PR shows "1 required check not yet run" and the build never runs
+- The pipeline YAML is not yet on the **default branch** of cisd-security. Merge it into `main`.
+- The pipeline has not been permitted to use the dev-01 resource: open the waiting run and click **Permit**.
+- The PR is a **Draft**: draft PRs do not trigger Build Validation.
 
 ### `the PR security pipeline must be queued by the Build Validation policy`
-Bạn đã chạy tay `sec-<app>-pr`. Pipeline này chỉ chạy được khi được queue từ branch policy của dev-01. Muốn scan thủ công thì chạy `sec-<app>-ci` hoặc `sec-<app>-full`.
+You ran `sec-<app>-pr` by hand. This pipeline can only run when queued by dev-01's branch policy. For a manual scan, run `sec-<app>-ci` or `sec-<app>-full`.
 
 ### `could not fetch refs/pull/<id>/merge`
-- PR đang có merge conflict nên Azure Repos không tạo được merge commit. Resolve conflict rồi push lại.
-- Build service không có quyền Read trên dev-01 (xem setup, mục 4).
+- The PR has merge conflicts, so Azure Repos cannot create a merge commit. Resolve the conflicts and push again.
+- The build service has no Read permission on dev-01 (see setup, section 4).
 
 ### `PR !N comes from repository 'X' but this pipeline scans 'Y'`
-Build Validation của repo X đang trỏ nhầm vào pipeline của repo Y. Hãy onboard X như một app riêng (`docs/scaling.md`). Ngoài ra, PR từ fork không được hỗ trợ.
+Repo X's Build Validation points at repo Y's pipeline by mistake. Onboard X as a separate app (`docs/scaling.md`). PRs from forks are not supported either.
 
 ### `cannot tell which branch of the application repo triggered this run`
-- Template đọc nhánh của app qua `$[ resources.repositories.app.ref ]` (runtime expression, trong `modules/vars.yml`). Dạng macro `$(resources.repositories.app.ref)` **không** được Azure thay giá trị. Nếu bạn tự viết template, hãy dùng `$[ ... ]`.
-- Nếu biến vẫn rỗng, script tự lấy nhánh có tip trùng với commit vừa checkout. Lỗi chỉ còn xuất hiện khi commit đó không phải tip của nhánh nào. Trường hợp này xảy ra khi chạy tay và chọn một commit cụ thể ở mục *Resources*: hãy chọn một branch thay vì một commit.
-- Không thêm CI trigger cho chính cisd-security. Giữ `trigger: none` và chỉ dùng `resources.repositories[].trigger`.
+- The template reads the app's branch via `$[ resources.repositories.app.ref ]` (a runtime expression, in `modules/vars.yml`). The macro form `$(resources.repositories.app.ref)` is **not** substituted by Azure. If you write your own template, use `$[ ... ]`.
+- If the variable is still empty, the script picks the branch whose tip matches the checked-out commit. The error remains only when that commit is not the tip of any branch. This happens when you run manually and pick a specific commit under *Resources*: pick a branch instead of a commit.
+- Do not add a CI trigger for cisd-security itself. Keep `trigger: none` and use only `resources.repositories[].trigger`.
 
-### `sec-<app>-ci` không chạy khi push
-- Repository resource trigger chỉ hoạt động với Azure Repos Git trong cùng organization.
-- Kiểm tra pipeline đã được permit truy cập dev-01.
-- Kiểm tra trong UI có bật *Override the YAML trigger* hay không.
-- Nếu dev-01 ở project khác, cấp quyền đọc chéo (setup, mục 10). Không tắt *Limit job authorization scope*.
+### `sec-<app>-ci` does not run on push
+- Repository resource triggers only work with Azure Repos Git in the same organization.
+- Check that the pipeline has been permitted to access dev-01.
+- Check whether *Override the YAML trigger* is enabled in the UI.
+- If dev-01 is in another project, grant cross-project read access (setup, section 10). Do not turn off *Limit job authorization scope*.
 
-### Push lên dev khi đang có PR mở → chạy 2 lần
-Đây là hành vi đúng: `sec-<app>-ci` chạy cho push, `sec-<app>-pr` chạy cho PR. Nếu chỉ muốn scan ở PR, bỏ nhánh đó khỏi `ci_branches` của app trong `apps/registry.yaml` rồi chạy `python tasks.py generate`.
+### Pushing to dev while a PR is open → runs twice
+This is expected: `sec-<app>-ci` runs for the push, `sec-<app>-pr` runs for the PR. If you only want PR scans, remove that branch from the app's `ci_branches` in `apps/registry.yaml` and run `python tasks.py generate`.
 
 ### Gate `ERROR - scan incomplete, failing closed`
-Một scanner bị lỗi. Xem log của step tương ứng. Các nguyên nhân hay gặp:
-- **Semgrep:** không tải được rules từ `semgrep.dev` (mạng/proxy).
-- **Trivy:** không tải được vulnerability DB (rate limit hoặc mạng). Chạy lại thường sẽ hết. Với self-hosted agent có thể dùng DB mirror qua `--db-repository`.
-- **Docker** không có trên agent (self-hosted).
+A scanner failed. Check the log of the corresponding step. Common causes:
+- **Semgrep:** could not download rules from `semgrep.dev` (network/proxy).
+- **Trivy:** could not download the vulnerability DB (rate limit or network). A re-run usually fixes it. On a self-hosted agent you can use a DB mirror via `--db-repository`.
+- **Docker** is not available on the agent (self-hosted).
 
 ### `no Python dependency manifest found`
-dev-01 chưa có `requirements.txt`, `poetry.lock`, `Pipfile.lock`, `uv.lock` hoặc `pyproject.toml`. Hãy thêm file này (nên dùng lock file có pin version để Trivy thấy cả transitive dependencies). Nếu repo thực sự không có dependency, đặt `TRIVY_REQUIRE_MANIFEST: false` trong `settings` của app.
+dev-01 has no `requirements.txt`, `poetry.lock`, `Pipfile.lock`, `uv.lock` or `pyproject.toml`. Add one (preferably a lock file with pinned versions so Trivy also sees transitive dependencies). If the repo really has no dependencies, set `TRIVY_REQUIRE_MANIFEST: false` in the app's `settings`.
 
-### Gitleaks báo secret cũ trong lần chạy `full`
-Đây là đúng mục đích của chế độ full. Rotate secret, sau đó xin exception theo `fingerprint` (dạng `file:rule:line`), hoặc rewrite history nếu cần.
+### Gitleaks reports an old secret in a `full` run
+That is exactly what full mode is for. Rotate the secret, then request an exception by `fingerprint` (form `file:rule:line`), or rewrite history if needed.
 
-### `python: command not found` / `UsePythonVersion` lỗi trên self-hosted
-Cài Python 3.12 vào tool cache của agent, hoặc thay task này bằng một image Docker có Python.
+### `python: command not found` / `UsePythonVersion` fails on self-hosted
+Install Python 3.12 into the agent's tool cache, or replace this task with a Docker image that has Python.
 
 ### `tool 'x' has no policy` / `unknown tool`
-Tool được bật cho app nhưng chưa có `tools.<x>` trong `policies/security-gates.yaml`, hoặc chưa có folder `tools/<x>/`. Chạy `python tasks.py check` để xem lỗi đầy đủ.
+The tool is enabled for the app but `policies/security-gates.yaml` has no `tools.<x>`, or the folder `tools/<x>/` does not exist. Run `python tasks.py check` for the full error.
 
-### `generated pipelines are out of date` trong selftest
-Ai đó đã sửa `apps/registry.yaml` mà chưa chạy `python tasks.py generate`, hoặc đã sửa tay file trong `apps/<app>/`. Chạy `python tasks.py generate` rồi commit lại.
+### `generated pipelines are out of date` in selftest
+Someone edited `apps/registry.yaml` without running `python tasks.py generate`, or edited files in `apps/<app>/` by hand. Run `python tasks.py generate` and commit again.
 
-### Không chọn được pipeline `sec-<app>-pr` trong Build Validation
-Pipeline nằm ở project khác với repo app, mà Build Validation chỉ liệt kê pipeline của cùng project. Hãy tạo riêng `sec-<app>-pr` trong project của app, trỏ YAML về cisd-security; `-full` (và `-ci`) vẫn để ở project của cisd-security (xem `setup-azure-devops.md` mục 10).
+### The `sec-<app>-pr` pipeline cannot be selected in Build Validation
+The pipeline is in a different project from the app repo, and Build Validation only lists pipelines of the same project. Create `sec-<app>-pr` separately in the app's project, pointing its YAML to cisd-security; `-full` (and `-ci`) stay in the cisd-security project (see `setup-azure-devops.md` section 10).
 
-### `TF401019` / `repository ... does not exist or you do not have permissions` khi checkout cisd-security
-Identity build service của project chứa pipeline chưa có quyền đọc project hoặc repo bên kia. Cần **cả hai**: *View project-level information* trên project kia (ví dụ thêm vào nhóm Readers) và Read trên repo; chỉ có quyền repo vẫn ra TF401019. Pipeline của app và `sec-<app>-pr` (ở project app) cần đọc `cisd-security`; `-ci`/`-full` (ở project security) cần đọc repo app. Xem `setup-azure-devops.md` mục 4 và 10.
+### `TF401019` / `repository ... does not exist or you do not have permissions` when checking out cisd-security
+The build service identity of the project holding the pipeline cannot read the other project or repo. It needs **both**: *View project-level information* on the other project (e.g. by adding it to the Readers group) and Read on the repo; repo permission alone still gives TF401019. The app pipeline and `sec-<app>-pr` (in the app project) need to read `cisd-security`; `-ci`/`-full` (in the security project) need to read the app repo. See `setup-azure-devops.md` sections 4 and 10.
 
-## Envelope (pipeline của app)
+## Envelope (app pipelines)
 
-### `/errors/<tên-file>.yml: File not found` ngay khi queue run
-Envelope từ chối stage của bạn, tên file chính là lý do:
-- `stage-names-security_source-and-security_image-are-reserved.yml`: đổi tên stage.
-- `deployment-jobs-must-be-in-deployStages-not-buildStages.yml`: chuyển job `deployment:` sang `deployStages`.
-Xem [for-app-teams.md](for-app-teams.md#3-quy-tắc-cho-stage-của-bạn).
+### `/errors/<file-name>.yml: File not found` as soon as the run is queued
+The envelope rejected your stages; the file name is the reason:
+- `stage-names-security_source-and-security_image-are-reserved.yml`: rename the stage.
+- `deployment-jobs-must-be-in-deployStages-not-buildStages.yml`: move the `deployment:` job to `deployStages`.
+See [for-app-teams.md](for-app-teams.md#3-rules-for-your-stages).
 
 ### `The 'buildStages' parameter is not a valid StageList` ... `File /templates/modules/... not found`
-Template của cisd-security được tham chiếu bên trong `buildStages` / `deployStages` bằng đường dẫn tương đối. Stage được expand bên trong `templates/envelope.yml`, nên Azure tính đường dẫn từ `templates/`. Dùng đường dẫn tuyệt đối: `- template: /modules/steps/save-image.yml@security`.
+A cisd-security template is referenced inside `buildStages` / `deployStages` with a relative path. Stages are expanded inside `templates/envelope.yml`, so Azure resolves the path from `templates/`. Use an absolute path: `- template: /modules/steps/save-image.yml@security`.
 
-### `Expected a sequence` / lỗi compile ở `dependsOn`
-`dependsOn` trong `buildStages` / `deployStages` phải là danh sách: `dependsOn: [build]`, không phải `dependsOn: build`.
+### `Expected a sequence` / compile error on `dependsOn`
+`dependsOn` in `buildStages` / `deployStages` must be a list: `dependsOn: [build]`, not `dependsOn: build`.
 
 ### `application 'x' is not registered in cisd-security apps/registry.yaml`
-`appName` sai chính tả hoặc app chưa được onboard. Liên hệ Security team.
+`appName` is misspelled or the app has not been onboarded. Contact the Security team.
 
 ### `this pipeline scans repository 'a/b' but appName 'x' is registered for 'c/d'`
-`appName` phải là tên của **chính repo này** trong registry. Nếu repo vừa đổi tên hoặc chuyển project, Security team cập nhật `repository` / `project` trong registry.
+`appName` must be the registry name of **this very repo**. If the repo was renamed or moved to another project, the Security team updates `repository` / `project` in the registry.
 
 ### `requires an image scan for <app>, but this pipeline publishes no image`
-Registry đặt `image.required: true` cho app. Thêm `/modules/steps/save-image.yml@security` (có dấu `/` ở đầu) vào job build image và đặt `imageArtifact` ([for-app-teams.md](for-app-teams.md#2-nếu-bạn-build-container-image)).
+The registry sets `image.required: true` for the app. Add `/modules/steps/save-image.yml@security` (with the leading `/`) to the job that builds the image and set `imageArtifact` ([for-app-teams.md](for-app-teams.md#2-if-you-build-a-container-image)).
 
 ### `image.tar does not match the sha256 in image-metadata.json`
-Artifact image bị sửa hoặc bị publish lại sau `save-image`. Chỉ publish artifact bằng module `save-image`.
+The image artifact was modified or republished after `save-image`. Publish the artifact only with the `save-image` module.
 
 ### `could not fetch refs/heads/main of the security repository - using the configuration of the pinned release`
-Build service của project app không fetch được `main` của cisd-security (thường do quyền). Job vẫn chạy với cấu hình đi kèm tag, nên exception/switch mới chưa có hiệu lực. Cấp quyền **Read** trên cisd-security cho `<project app> Build Service (<org>)`.
+The app project's build service could not fetch `main` of cisd-security (usually a permission issue). The job still runs with the configuration shipped with the tag, so new exceptions/switches do not apply yet. Grant **Read** on cisd-security to `<app project> Build Service (<org>)`.
 
 ### `... has schema version N, this envelope release supports M`
-Cấu hình trên `main` đã chuyển sang schema mới mà release app đang pin chưa hiểu. Job dùng cấu hình của release (warning). Nâng `ref` của app lên release mới ([releasing.md](releasing.md)).
+The configuration on `main` has moved to a new schema that the release the app pins does not understand. The job uses the release's configuration (warning). Move the app's `ref` to the new release ([releasing.md](releasing.md)).
 
-### `unknown tool 'x'` khi app dùng tag cũ
-Registry trên `main` bật một tool mà release của app chưa có. Nâng `ref` của app, hoặc chỉ bật tool đó cho app đã dùng release mới.
+### `unknown tool 'x'` when the app uses an old tag
+The registry on `main` enables a tool the app's release does not have. Bump the app's `ref`, or enable the tool only for apps on the new release.
 
 ### `CISD_SETTINGS_FILE is not set`
-Một script scan chạy mà không có bước resolve trước đó. Chỉ xảy ra khi tự ghép module theo cách khác envelope. Luôn dùng `modules/source-scan-job.yml` / `image-scan-job.yml`.
+A scan script ran without the preceding resolve step. This only happens when modules are assembled differently from the envelope. Always use `modules/source-scan-job.yml` / `image-scan-job.yml`.

@@ -1,79 +1,79 @@
 # Required template check
 
-Compliance audit **phát hiện** pipeline không dùng envelope, nhưng chỉ sau khi chuyện đã xảy ra. Required template check **ngăn** từ trước: một job dùng resource được bảo vệ (environment, service connection, agent pool, variable group, secure file, repository) sẽ bị dừng nếu pipeline không `extends` đúng template ở đúng repo và ref.
+The compliance audit **detects** pipelines that do not use the envelope, but only after the fact. The Required template check **prevents** it up front: a job that uses a protected resource (environment, service connection, agent pool, variable group, secure file, repository) is stopped if the pipeline does not `extends` the right template from the right repo and ref.
 
-Với mô hình này, gắn check lên:
+With this model, attach the check to:
 
-- **Environment** dùng để deploy (`dev-01-prod`, `dev-01-dev`, …)
-- **Service connection** dùng để deploy hoặc push image (Azure Resource Manager, Kubernetes, container registry)
+- **Environments** used for deployment (`dev-01-prod`, `dev-01-dev`, …)
+- **Service connections** used to deploy or push images (Azure Resource Manager, Kubernetes, container registry)
 
-Check yêu cầu: repository `<project security>/cisd-security`, ref `refs/tags/v2`, path `templates/envelope.yml`.
+The check requires: repository `<security project>/cisd-security`, ref `refs/tags/v2`, path `templates/envelope.yml`.
 
-## Giới hạn cần biết
+## Limitations
 
-- Check chỉ có tác dụng khi pipeline **dùng** resource được bảo vệ. Một pipeline không deploy gì sẽ không bị check chặn (nhưng vẫn bị PR gate và compliance audit).
-- Check chỉ kiểm tra template được `extends`, không kiểm tra stage nào dùng resource. Envelope tự chặn job `deployment` trong `buildStages`; một job thường dùng service connection trong `buildStages` (ví dụ push image trước khi scan) thì chỉ compliance audit phát hiện được. Đó là lý do nên gắn check lên **environment** và dùng `deployment` job cho mọi bước deploy.
-- Khi phát hành envelope mới (`refs/tags/v3`), check phải chấp nhận cả ref mới. Thêm required template thứ hai cho v3 trong thời gian chuyển đổi, rồi bỏ v2 (xem [releasing.md](releasing.md)).
+- The check only has an effect when the pipeline **uses** a protected resource. A pipeline that deploys nothing is not blocked by the check (but is still covered by the PR gate and the compliance audit).
+- The check only verifies the template being `extends`-ed, not which stage uses the resource. The envelope itself blocks `deployment` jobs in `buildStages`; a regular job using a service connection in `buildStages` (e.g. pushing an image before the scan) is caught only by the compliance audit. That is why you should attach the check to **environments** and use `deployment` jobs for every deployment step.
+- When a new envelope is released (`refs/tags/v3`), the check must accept the new ref too. Add a second required template for v3 during the transition, then remove v2 (see [releasing.md](releasing.md)).
 
-## Cách 1: UI
+## Option 1: UI
 
 **Pipelines → Environments → `<environment>` → Approvals and checks → + → Required template → +**:
 
-| Trường | Giá trị |
+| Field | Value |
 |---|---|
 | Repository type | Azure Repos |
-| Repository | `<project security>/cisd-security` |
+| Repository | `<security project>/cisd-security` |
 | Ref | `refs/tags/v2` |
 | Path to required template | `templates/envelope.yml` |
 
-Service connection: **Project settings → Service connections → `<connection>` → … → Approvals and checks**, làm tương tự.
+Service connections: **Project settings → Service connections → `<connection>` → … → Approvals and checks**, same steps.
 
-## Cách 2: script
+## Option 2: script
 
 ```bash
-# xem trước: tìm resource và in nội dung check sẽ tạo
+# preview: find the resources and print the check that would be created
 AZURE_DEVOPS_EXT_PAT=... python scripts/configure_checks.py --org https://dev.azure.com/<org> \
     --project dev-01 --environment dev-01-prod --environment dev-01-dev --service-connection azure-prod
 
-# áp dụng
+# apply
 ... --apply --check-type-id <id>
 ```
 
-Repo, ref và path được lấy từ `security` trong `apps/registry.yaml` (đổi ref bằng `--ref`). Script bỏ qua resource đã có đúng check đó.
+Repo, ref and path come from `security` in `apps/registry.yaml` (change the ref with `--ref`). The script skips resources that already have that exact check.
 
-**`--check-type-id`:** Microsoft không công bố id của loại check *Required template* trong tài liệu REST. Hãy tạo check này một lần bằng UI, rồi đọc id:
+**`--check-type-id`:** Microsoft does not publish the id of the *Required template* check type in the REST documentation. Create the check once in the UI, then read the id:
 
 ```
 GET https://dev.azure.com/<org>/<project>/_apis/pipelines/checks/configurations?resourceType=environment&resourceId=<environment id>&$expand=settings&api-version=7.1-preview.1
 ```
 
-Trong kết quả, `value[].type.id` của check có `type.name` = `ExtendsCheck` chính là id cần dùng. Script không tự đoán id này.
+In the result, `value[].type.id` of the check whose `type.name` is `ExtendsCheck` is the id to use. The script does not guess this id.
 
-> API check configurations là **preview API**, và script **chưa chạy với organization thật**. Chạy preview trước, sau khi `--apply` hãy mở UI để xác nhận check hiển thị đúng repo/ref/path.
+> The check configurations API is a **preview API**, and the script **has not been run against a real organization**. Run the preview first; after `--apply`, open the UI to confirm the check shows the right repo/ref/path.
 
-## Cách 3: Terraform
+## Option 3: Terraform
 
-Provider `microsoft/azuredevops` có resource `azuredevops_check_required_template`:
+The `microsoft/azuredevops` provider has the resource `azuredevops_check_required_template`:
 
 ```hcl
 resource "azuredevops_check_required_template" "envelope_prod" {
   project_id           = data.azuredevops_project.app.id
   target_resource_id   = azuredevops_environment.prod.id
-  target_resource_type = "environment"      # hoặc "endpoint" cho service connection
+  target_resource_type = "environment"      # or "endpoint" for a service connection
 
   required_template {
     repository_type = "azuregit"
-    repository_name = "<project security>/cisd-security"
+    repository_name = "<security project>/cisd-security"
     repository_ref  = "refs/tags/v2"
     template_path   = "templates/envelope.yml"
   }
 }
 ```
 
-Kiểm tra tên thuộc tính với version provider bạn dùng trước khi apply.
+Check the attribute names against the provider version you use before applying.
 
-## Thử nghiệm
+## Testing
 
-1. Tạo một pipeline thử **không** extends envelope, deploy vào environment đã gắn check → stage deploy dừng với *Checks failed: Required template*.
-2. Chạy pipeline của app (extends envelope `refs/tags/v2`) → check pass.
-3. Sửa thử `ref` của pipeline app sang `refs/heads/main` → check fail (và compliance audit cũng báo).
+1. Create a test pipeline that does **not** extend the envelope and deploys to an environment with the check → the deploy stage stops with *Checks failed: Required template*.
+2. Run the app's pipeline (extends envelope `refs/tags/v2`) → the check passes.
+3. Change the app pipeline's `ref` to `refs/heads/main` → the check fails (and the compliance audit reports it too).

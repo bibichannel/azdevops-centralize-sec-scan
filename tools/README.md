@@ -1,58 +1,58 @@
 # Scanner plugins
 
-Mỗi thư mục `tools/<name>/` là một scanner. `python tasks.py generate` sinh một step cho mỗi plugin trong `modules/generated/<target>-tools.yml`; lúc chạy, step chỉ thực thi khi tool được bật cho app trong `apps/registry.yaml` (`tools:` / `extra_tools:` / `image.tools`). Step gọi `scripts/run-tool.sh <name>`.
+Each directory `tools/<name>/` is a scanner. `python tasks.py generate` generates one step per plugin in `modules/generated/<target>-tools.yml`; at run time a step executes only when the tool is enabled for the app in `apps/registry.yaml` (`tools:` / `extra_tools:` / `image.tools`). The step calls `scripts/run-tool.sh <name>`.
 
-| Tool | Loại | Format | Mặc định |
+| Tool | Kind | Format | Default |
 |---|---|---|---|
 | `gitleaks` | Secrets | `gitleaks` | ✔ |
 | `semgrep` | SAST | `semgrep` | ✔ |
 | `trivy` | SCA (dependencies) | `trivy` | ✔ |
-| `checkov` | IaC misconfiguration | `sarif` | tuỳ chọn (`extra_tools: [checkov]`) |
-| `trivy-image` | Container image (OS/lib CVE, secret trong layer) | `trivy` | ✔ cho image mà pipeline của app publish (xem [docs/image-scanning.md](../docs/image-scanning.md)) |
-| `_template` | khung mẫu, không bao giờ được chạy | — | — |
+| `checkov` | IaC misconfiguration | `sarif` | optional (`extra_tools: [checkov]`) |
+| `trivy-image` | Container image (OS/library CVEs, secrets in layers) | `trivy` | ✔ for images the app pipeline publishes (see [docs/image-scanning.md](../docs/image-scanning.md)) |
+| `_template` | skeleton, never runs | — | — |
 
 ## Contract
 
 ```
 tools/<name>/
-├── tool.env      # bắt buộc
-├── run.sh        # bắt buộc
-└── ...           # config của tool, được mount read-only vào /cfg
+├── tool.env      # required
+├── run.sh        # required
+└── ...           # tool configuration, mounted read-only at /cfg
 ```
 
-**`tool.env`** gồm các dòng `KEY=VALUE` (được bash `source` và được gate đọc):
+**`tool.env`** consists of `KEY=VALUE` lines (`source`d by bash and read by the gate):
 
-| Key | Bắt buộc | Ý nghĩa |
+| Key | Required | Meaning |
 |---|---|---|
-| `TOOL_IMAGE` | ✔ | Image đã pin version, nên pin theo digest. Không dùng `:latest` |
-| `TOOL_FORMAT` | ✔ | Parser của gate: `sarif` (mọi tool xuất SARIF 2.1.0), hoặc `gitleaks`, `semgrep`, `trivy` |
-| `TOOL_SUPPRESSION_FILES` | | Các file trong repo app có thể làm tool im lặng. `prepare-target.sh` vô hiệu hoá chúng ở mọi cấp thư mục |
-| `TOOL_TARGET` | | `source` (mặc định, scan bản checkout của repo app) hoặc `image` (scan `$IMAGE_TAR`, chạy ở stage `security_image`) |
-| `TOOL_SETTINGS` | | Các biến môi trường plugin đọc ngoài contract (ví dụ `SEMGREP_RULESETS`). Chỉ đặt được trong `settings` của registry; script scan nạp lại chúng từ registry trước khi chạy, nên pipeline của app không tiêm giá trị khác vào được. Registry từ chối setting không được plugin nào khai báo |
-| `TOOL_DESCRIPTION` | | Mô tả ngắn |
+| `TOOL_IMAGE` | ✔ | Version-pinned image, preferably pinned by digest. Never `:latest` |
+| `TOOL_FORMAT` | ✔ | Gate parser: `sarif` (any tool that emits SARIF 2.1.0), or `gitleaks`, `semgrep`, `trivy` |
+| `TOOL_SUPPRESSION_FILES` | | Files in the app repo that could silence the tool. `prepare-target.sh` neutralises them at every directory level |
+| `TOOL_TARGET` | | `source` (default, scans the app repo checkout) or `image` (scans `$IMAGE_TAR`, runs in the `security_image` stage) |
+| `TOOL_SETTINGS` | | Environment variables the plugin reads beyond the contract (e.g. `SEMGREP_RULESETS`). They can only be set in the registry's `settings`; the scan script reloads them from the registry before running, so the app pipeline cannot inject other values. The registry rejects settings no plugin declares |
+| `TOOL_DESCRIPTION` | | Short description |
 
-**`run.sh`** được `scripts/run-tool.sh` gọi, với các biến môi trường liệt kê trong `tools/_template/run.sh`. Quy tắc:
+**`run.sh`** is called by `scripts/run-tool.sh` with the environment variables listed in `tools/_template/run.sh`. Rules:
 
-1. Phải ghi report vào `$REPORT_FILE`.
-2. **Exit 0 khi scan đã chạy được**, bất kể tìm thấy gì, vì gate mới là nơi quyết định pass/fail. Chỉ exit khác 0 khi không scan được. Khi đó gate sẽ fail closed.
-3. Chạy tool bằng `docker_run` (trong `scripts/common.sh`) với image `$TOOL_IMAGE`. Không cài tool lúc runtime bằng `pip install` / `curl | sh`.
-4. Mount `APP_DIR` read-only nếu tool không cần ghi. Không in secret ra log.
-5. Tôn trọng `ALLOW_INLINE_SUPPRESSIONS`. Nếu tool có comment kiểu inline-ignore thì phải tắt được nó.
-7. Ngay sau dòng `source .../common.sh`, khai báo `TOOL="${TOOL:?TOOL is set by scripts/run-tool.sh}"` (như `_template`): ShellCheck trên agent coi `$TOOL` là biến chưa gán nếu thiếu dòng này.
-8. Mọi biến môi trường plugin đọc (ngoài contract) phải được khai báo trong `TOOL_SETTINGS`. Đừng đọc biến tuỳ ý của pipeline: biến đó có thể bị pipeline của app tiêm vào.
-6. Tool hỗ trợ scan theo diff thì dùng `SCAN_BASELINE_SHA`, tool scan git history thì dùng `SCAN_HISTORY_RANGE`.
+1. It must write the report to `$REPORT_FILE`.
+2. **Exit 0 when the scan ran**, whatever it found, because the gate is where pass/fail is decided. Exit non-zero only when the scan could not run. The gate then fails closed.
+3. Run the tool with `docker_run` (in `scripts/common.sh`) using the image `$TOOL_IMAGE`. Do not install tools at run time with `pip install` / `curl | sh`.
+4. Mount `APP_DIR` read-only if the tool does not need to write. Never print secrets to the log.
+5. Honour `ALLOW_INLINE_SUPPRESSIONS`. If the tool has inline-ignore comments, it must be possible to turn them off.
+6. Tools that support diff-based scanning use `SCAN_BASELINE_SHA`; tools that scan git history use `SCAN_HISTORY_RANGE`.
+7. Right after the `source .../common.sh` line, declare `TOOL="${TOOL:?TOOL is set by scripts/run-tool.sh}"` (as in `_template`): without this line, ShellCheck on the agent treats `$TOOL` as an unassigned variable.
+8. Every environment variable the plugin reads (beyond the contract) must be declared in `TOOL_SETTINGS`. Do not read arbitrary pipeline variables: they can be injected by the app pipeline.
 
-Với format `sarif`, gate lấy severity theo thứ tự sau:
+For the `sarif` format, the gate takes the severity in this order:
 
-1. `properties["security-severity"]` (điểm CVSS) của result hoặc của rule: ≥9 là CRITICAL, ≥7 là HIGH, ≥4 là MEDIUM, >0 là LOW.
-2. Nếu không có điểm CVSS thì dùng `level`: `error` là HIGH, `warning` là MEDIUM, `note` là LOW, `none` là INFO.
+1. `properties["security-severity"]` (a CVSS score) of the result or the rule: ≥9 is CRITICAL, ≥7 is HIGH, ≥4 is MEDIUM, >0 is LOW.
+2. Without a CVSS score, `level` is used: `error` is HIGH, `warning` is MEDIUM, `note` is LOW, `none` is INFO.
 
-Các result bị tool tự đánh dấu suppressed (ví dụ do inline comment) vẫn được tính như finding bình thường. Exception chỉ được khai báo trong `policies/exceptions*.yaml`.
+Results the tool itself marks as suppressed (e.g. by an inline comment) are still counted as normal findings. Exceptions can only be declared in `policies/exceptions*.yaml`.
 
-## Thêm một tool mới (ví dụ `hadolint`)
+## Adding a new tool (e.g. `hadolint`)
 
-1. `cp -r tools/_template tools/hadolint`, rồi sửa `tool.env` và `run.sh`.
-2. Thêm ngưỡng vào `policies/security-gates.yaml`:
+1. `cp -r tools/_template tools/hadolint`, then edit `tool.env` and `run.sh`.
+2. Add thresholds to `policies/security-gates.yaml`:
    ```yaml
    tools:
      hadolint:
@@ -60,8 +60,8 @@ Các result bị tool tự đánh dấu suppressed (ví dụ do inline comment) 
        fail_on: [CRITICAL, HIGH]
        warn_on: [MEDIUM]
    ```
-   Một tool chưa có policy thì **không được phép chạy**: gate báo lỗi, và lệnh `python tasks.py check` cũng fail.
-3. Chạy `python tasks.py generate && python tasks.py check && python tasks.py test` (generate thêm step cho tool vào `modules/generated/`), rồi tạo PR vào cisd-security.
-4. Phát hành envelope mới (step của tool nằm trong template, xem [docs/releasing.md](../docs/releasing.md)).
-5. Bật tool cho các app đã dùng release mới, qua `extra_tools: [hadolint]`.
-6. Nếu muốn rollout an toàn, thêm switch `action: audit` cho tool trong `policies/switches.yaml` vài ngày, hoặc đặt `warn_on` trước.
+   A tool without a policy is **not allowed to run**: the gate reports an error, and `python tasks.py check` fails too.
+3. Run `python tasks.py generate && python tasks.py check && python tasks.py test` (generate adds the tool's step to `modules/generated/`), then open a PR in cisd-security.
+4. Release a new envelope (the tool's step lives in the template, see [docs/releasing.md](../docs/releasing.md)).
+5. Enable the tool for apps already on the new release, via `extra_tools: [hadolint]`.
+6. For a safe rollout, add an `action: audit` switch for the tool in `policies/switches.yaml` for a few days, or set `warn_on` first.

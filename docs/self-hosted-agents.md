@@ -1,64 +1,64 @@
 # Self-hosted agents
 
-Mặc định mọi job bảo mật chạy trên Microsoft-hosted `ubuntu-latest`. Để chạy trên agent của bạn (ví dụ pool `ubuntu`, agent `ubuntu-01`):
+By default every security job runs on Microsoft-hosted `ubuntu-latest`. To run on your own agent (e.g. pool `ubuntu`, agent `ubuntu-01`):
 
 ```bash
-python tasks.py generate                                   # (nếu cần) trạng thái hiện tại
-python scripts/generate_pipelines.py --set-pool ubuntu     # mọi job bảo mật -> pool "ubuntu"
-python scripts/generate_pipelines.py --set-pool ubuntu --pool-demand "Agent.Name -equals ubuntu-01"   # ghim 1 agent
-python scripts/generate_pipelines.py --set-pool vmImage:ubuntu-latest                                 # quay lại hosted
+python tasks.py generate                                   # (if needed) current state
+python scripts/generate_pipelines.py --set-pool ubuntu     # every security job -> pool "ubuntu"
+python scripts/generate_pipelines.py --set-pool ubuntu --pool-demand "Agent.Name -equals ubuntu-01"   # pin one agent
+python scripts/generate_pipelines.py --set-pool vmImage:ubuntu-latest                                 # back to hosted
 python tasks.py check
 ```
 
-`--set-pool` sửa **một quyết định** ở mọi nơi nó phải có mặt, rồi sinh lại pipeline:
+`--set-pool` changes **one decision** everywhere it has to appear, then regenerates the pipelines:
 
-| File | Vì sao phải có bản sao |
+| File | Why it needs its own copy |
 |---|---|
-| `apps/registry.yaml` → `defaults.pool` | Nguồn gốc; pipeline do security sở hữu (`sec-<app>-*`) lấy từ đây |
-| `modules/source-scan-job.yml`, `modules/image-scan-job.yml` (default của tham số `pool`) | Envelope dùng default này. Template expression không đọc được registry lúc compile |
-| `templates/security-scan.yml` | Default của pipeline do security sở hữu |
+| `apps/registry.yaml` → `defaults.pool` | The source; the security-owned pipelines (`sec-<app>-*`) take it from here |
+| `modules/source-scan-job.yml`, `modules/image-scan-job.yml` (default of the `pool` parameter) | The envelope uses this default. Template expressions cannot read the registry at compile time |
+| `templates/security-scan.yml` | Default for the security-owned pipelines |
 | `pipelines/*.yml` | selftest, compliance audit, generate |
 
-`python tasks.py check` báo lỗi nếu các bản sao này lệch nhau. Team app **không** chọn được agent cho job bảo mật: pool không phải tham số của envelope.
+`python tasks.py check` reports an error if these copies drift apart. App teams **cannot** choose the agent for the security jobs: the pool is not an envelope parameter.
 
-Với quickstart, khai báo trong `quickstart/azure-demo.yaml`:
+For the quickstart, declare it in `quickstart/azure-demo.yaml`:
 
 ```yaml
 agent:
-  pool: ubuntu          # tên pool trong Organization settings > Agent pools
-  name: ubuntu-01       # tuỳ chọn: ghim mọi job vào agent này
+  pool: ubuntu          # pool name in Organization settings > Agent pools
+  name: ubuntu-01       # optional: pin every job to this agent
 ```
 
-Script kiểm tra pool và agent có tồn tại không (nếu sai tên sẽ liệt kê các pool/agent đang có), agent có online không, thêm pool vào cả hai project nếu thiếu, và cấp quyền dùng pool cho các pipeline (không cần bấm *Permit*).
+The script checks that the pool and agent exist (on a wrong name it lists the existing pools/agents) and that the agent is online, adds the pool to both projects if missing, and authorizes the pipelines to use the pool (no need to click *Permit*).
 
-## Agent cần gì
+## What the agent needs
 
-| Thành phần | Vì sao | Ubuntu |
+| Component | Why | Ubuntu |
 |---|---|---|
-| Docker, user chạy agent thuộc group `docker` | Mọi scanner chạy trong container đã pin | `apt install docker.io && usermod -aG docker <agent-user>`, rồi restart agent |
-| git ≥ 2.30 | Checkout, tính phạm vi commit | `apt install git` |
-| Python ≥ 3.9 **và module venv** | `scripts/setup-python.sh` tạo virtualenv cho mỗi job (không dùng `UsePythonVersion@0`, vì task này cần tool cache được điền tay trên self-hosted) | `apt install python3 python3-venv` |
-| shellcheck (chỉ cho selftest) | Bước ShellCheck của selftest **fail** thay vì bỏ qua nếu thiếu | `apt install shellcheck` |
-| bash, coreutils (`sha256sum`), tar | Script | có sẵn |
-| Mạng ra: `ghcr.io`, Docker Hub, `semgrep.dev`, PyPI, DB của Trivy (`ghcr.io/aquasecurity`, `mirror.gcr.io`) | Tải image scanner, rules, DB, PyYAML | proxy/firewall |
+| Docker, with the agent's user in the `docker` group | Every scanner runs in a pinned container | `apt install docker.io && usermod -aG docker <agent-user>`, then restart the agent |
+| git ≥ 2.30 | Checkout, computing the commit range | `apt install git` |
+| Python ≥ 3.9 **and the venv module** | `scripts/setup-python.sh` creates a virtualenv for each job (`UsePythonVersion@0` is not used, because on self-hosted agents that task needs a manually populated tool cache) | `apt install python3 python3-venv` |
+| shellcheck (selftest only) | The selftest ShellCheck step **fails** instead of skipping when it is missing | `apt install shellcheck` |
+| bash, coreutils (`sha256sum`), tar | Scripts | preinstalled |
+| Outbound network: `ghcr.io`, Docker Hub, `semgrep.dev`, PyPI, the Trivy DB (`ghcr.io/aquasecurity`, `mirror.gcr.io`) | Download scanner images, rules, DBs, PyYAML | proxy/firewall |
 
-Sau khi cài công cụ hoặc thêm user vào group `docker`, **restart service của agent** (`sudo ./svc.sh stop && sudo ./svc.sh start` trong thư mục agent). Agent chỉ quét capabilities và nhận group mới khi khởi động. Kiểm tra bằng `sudo -u <agent-user> docker info`, và xem Organization settings → Agent pools → `<pool>` → Agents → `<agent>` → Capabilities.
+After installing tools or adding the user to the `docker` group, **restart the agent service** (`sudo ./svc.sh stop && sudo ./svc.sh start` in the agent directory). The agent scans capabilities and picks up new groups only when it starts. Verify with `sudo -u <agent-user> docker info`, and check Organization settings → Agent pools → `<pool>` → Agents → `<agent>` → Capabilities.
 
-Agent phải **online**, và pool phải được thêm vào mọi project có pipeline (Project settings → Agent pools → Add pool), kể cả project của app khi app ở project khác.
+The agent must be **online**, and the pool must be added to every project that has pipelines (Project settings → Agent pools → Add pool), including the app's project when the app lives in another project.
 
-## Khác biệt so với hosted
+## Differences from hosted agents
 
-- **Workspace được giữ giữa các run.** Job bảo mật đặt `workspace: clean: all` nên luôn bắt đầu sạch (không dùng lại report hay image cũ).
-- **Một agent = chạy tuần tự.** Với một agent, stage bảo mật, build, PR gate và full scan xếp hàng lần lượt. Một PR có thể chờ lâu hơn.
-- **Ổ đĩa.** Image của scanner và image do `save-image` tạo nằm lại trên agent. Nên dọn định kỳ (`docker system prune -af --filter "until=72h"`, ví dụ bằng cron).
-- **Cache Trivy** nằm trong thư mục tạm của job, nên mỗi job tải DB lại. Muốn dùng cache cố định, đặt setting `TRIVY_CACHE_DIR` trong registry thành một thư mục **chỉ user của agent ghi được**.
+- **The workspace persists between runs.** Security jobs set `workspace: clean: all`, so they always start clean (no reuse of old reports or images).
+- **One agent = sequential runs.** With one agent, security stages, builds, PR gates and full scans queue one after another. A PR may wait longer.
+- **Disk space.** Scanner images and images created by `save-image` stay on the agent. Clean up regularly (`docker system prune -af --filter "until=72h"`, e.g. from cron).
+- **The Trivy cache** lives in the job's temp directory, so each job downloads the DB again. For a persistent cache, set the `TRIVY_CACHE_DIR` setting in the registry to a directory **writable only by the agent's user**.
 
-## Khuyến nghị bảo mật khi dùng thật
+## Security recommendations for production use
 
-Trên self-hosted agent, job build của app và job bảo mật **dùng chung máy**. Code của app (do team app kiểm soát) có thể để lại tiến trình chạy ngầm, sửa file của user agent, hoặc gắn tag image giả trùng tên image scanner. Image scanner được `docker pull` lại trước mỗi lần chạy, nhưng như vậy chưa đủ để coi máy là sạch.
+On a self-hosted agent, the app's build jobs and the security jobs **share the machine**. App code (controlled by the app team) can leave background processes running, modify the agent user's files, or tag a fake image with the same name as a scanner image. Scanner images are `docker pull`-ed again before every run, but that is not enough to consider the machine clean.
 
-- Dùng **pool riêng cho job bảo mật** (ví dụ `security`). Pipeline của app build trên pool khác.
-- Tốt nhất là agent **dùng một lần** (Azure Virtual Machine Scale Set agents hoặc container agent tạo mới mỗi job).
-- Pin image scanner theo **digest** (`TOOL_IMAGE=...@sha256:...`) thay vì tag.
+- Use a **dedicated pool for security jobs** (e.g. `security`). App pipelines build on another pool.
+- Ideally use **single-use** agents (Azure Virtual Machine Scale Set agents or container agents created fresh for each job).
+- Pin scanner images by **digest** (`TOOL_IMAGE=...@sha256:...`) instead of tag.
 
-Với môi trường test (một agent `ubuntu-01`), dùng chung một pool là đủ.
+For a test environment (a single `ubuntu-01` agent), sharing one pool is fine.
