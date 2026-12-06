@@ -283,6 +283,37 @@ class TestJobToken(AuditTestCase):
         self.assertIn("COMPLIANCE_PAT is not defined for this run", out.getvalue())
 
 
+class TestRestApiCalls(unittest.TestCase):
+    """Every REST method builds its request (the logic tests use FakeApi, not RestApi)."""
+
+    def setUp(self):
+        self.api = audit.RestApi("https://dev.azure.com/acme", "pat", bearer=False)
+        self.calls = []
+
+        def fake_call(method, url, body=None):
+            self.calls.append((method, url, body))
+            return {"value": [], "content": "x", "finalYaml": "y", "records": []}
+        self.api._call = fake_call
+
+    def test_all_methods(self):
+        import datetime as dt
+        import urllib.parse
+        self.assertEqual(self.api.file("P", "r1", "/azure-pipelines.yml", "main"), "x")
+        self.api.repositories("P")
+        self.api.definitions("P", name="n", repository_id="r1")
+        self.assertEqual(self.api.preview("P", 3), "y")
+        self.api.latest_build("P", 3, "refs/heads/main")
+        self.api.timeline("P", 9)
+        self.api.policies("P", "r1", "main")
+        self.api.commits("P", "r1", "/azure-pipelines.yml", "main", dt.datetime(2026, 12, 1, tzinfo=dt.timezone.utc))
+        item_url = self.calls[0][1]
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(item_url).query)
+        self.assertEqual(query["path"], ["/azure-pipelines.yml"])
+        self.assertEqual(query["versionDescriptor.version"], ["main"])
+        self.assertEqual(self.calls[3][0], "POST")
+        self.assertEqual(len(self.calls), 8)
+
+
 class TestConfig(unittest.TestCase):
     def test_repository_config_loads(self):
         cfg = audit.load_config(ROOT / "policies" / "compliance.yaml")

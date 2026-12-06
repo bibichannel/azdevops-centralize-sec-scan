@@ -125,8 +125,9 @@ class RestApi:
         except urllib.error.URLError as exc:
             raise ApiError(f"{method} {url} -> {exc.reason}") from exc
 
-    def get(self, project: str, path: str, **params: Any) -> Any:
-        return self._call("GET", self.url(project, path, params))
+    def get(self, project: str, endpoint: str, /, **params: Any) -> Any:
+        # positional-only: query parameters such as `path=` (items API) must not collide
+        return self._call("GET", self.url(project, endpoint, params))
 
     def repositories(self, project: str) -> list[dict]:
         return self.get(project, "git/repositories").get("value", [])
