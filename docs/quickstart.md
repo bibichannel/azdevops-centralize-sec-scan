@@ -110,4 +110,4 @@ Deleted repos go to the recycle bin (recoverable for 30 days); projects are reco
 | A run is stuck on *No hosted parallelism* | See step 1.3 |
 | `Security - image` fails on `main` of app-01 | The base image `python:3.12-slim` just got a CRITICAL CVE that has a fix. That is the gate working as intended; rebuild once the image is updated, or add a time-boxed exception |
 
-> The script follows the documented REST API (api-version 7.1) and has been tested against a simulated Azure DevOps (`tests/test_quickstart.py`), but **has not been run against a real organization**. If a step fails, share the full output.
+> The script follows the documented REST API (api-version 7.1). It is tested against a simulated Azure DevOps (`tests/test_quickstart.py`) and has been run end to end against a real organization with a self-hosted agent. If a step fails, share the full output.
