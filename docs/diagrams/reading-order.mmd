@@ -1,0 +1,25 @@
+flowchart LR
+    R1["`**1. Vì sao**
+    README
+    design-decisions`"]
+    R2["`**2. Chạy thử**
+    quickstart`"]
+    R3["`**3. Team app**
+    for-app-teams
+    image-scanning`"]
+    R4["`**4. Luật của gate**
+    security-gates
+    tools/README`"]
+    R5["`**5. Triển khai thật**
+    setup-azure-devops
+    required-template-check
+    compliance`"]
+    R6["`**6. Vận hành**
+    scaling, releasing
+    troubleshooting`"]
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6
+    class R1,R2,R3,R4,R5,R6 plain
+    classDef sec fill:#eef2ff,stroke:#818cf8,stroke-width:1.5px,color:#1e1b4b
+    classDef app fill:#f0fdf4,stroke:#4ade80,stroke-width:1.5px,color:#14532d
+    classDef stop fill:#fef2f2,stroke:#f87171,stroke-width:1.5px,color:#7f1d1d
+    classDef plain fill:#ffffff,stroke:#d4d4d8,stroke-width:1.5px,color:#27272a
