@@ -59,6 +59,9 @@ APP_KEYS = {"name", "repository", "project", "default_branch", "pipeline", "ci_b
             "extra_tools", "pool", "timeout_minutes", "full_scan_cron", "settings", "image"}
 IMAGE_KEYS = {"required", "tools"}
 SECURITY_KEYS = {"project", "repository", "envelope_ref"}
+DEFECTDOJO_KEYS = {"enabled", "url", "variable_group", "product_type", "minimum_severity", "verify_tls"}
+DD_SEVERITIES = ("Info", "Low", "Medium", "High", "Critical")
+VARIABLE_GROUP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]*$")
 
 MODE_HEADER = {
     "pr": [
@@ -125,10 +128,23 @@ class App:
 
 
 @dataclass
+class DefectDojo:
+    """Central findings store (docs/defectdojo.md). URL and options are read at RUN time
+    from the registry; only `enabled` + `variable_group` are compiled into the modules."""
+    enabled: bool = False
+    url: str = ""
+    variable_group: str = "cisd-defectdojo"
+    product_type: str = "cisd-security"
+    minimum_severity: str = "Info"
+    verify_tls: bool = True
+
+
+@dataclass
 class Registry:
     security: SecurityRepo
     apps: list[App]
     default_pool: dict[str, Any] = field(default_factory=lambda: {"vmImage": "ubuntu-latest"})
+    defectdojo: DefectDojo = field(default_factory=DefectDojo)
 
     def app(self, name: str) -> App | None:
         return next((a for a in self.apps if a.name == name), None)
@@ -236,6 +252,31 @@ def _load_image(defaults: dict, entry: dict, targets: dict[str, str], where: str
     return merged
 
 
+def _load_defectdojo(raw: Any) -> DefectDojo:
+    if raw is None:
+        return DefectDojo()
+    if not isinstance(raw, dict):
+        raise RegistryError("'defectdojo' must be a mapping")
+    unknown = set(raw) - DEFECTDOJO_KEYS
+    if unknown:
+        raise RegistryError(f"defectdojo: unknown key(s) {sorted(unknown)}")
+    dd = DefectDojo(
+        enabled=bool(raw.get("enabled", False)),
+        url=str(raw.get("url") or "").rstrip("/"),
+        variable_group=str(raw.get("variable_group") or "cisd-defectdojo"),
+        product_type=str(raw.get("product_type") or "cisd-security"),
+        minimum_severity=str(raw.get("minimum_severity") or "Info"),
+        verify_tls=bool(raw.get("verify_tls", True)),
+    )
+    if dd.enabled and not re.match(r"^https?://[^\s/]+", dd.url):
+        raise RegistryError(f"defectdojo.url must be http(s)://host[:port], got {dd.url!r}")
+    if not VARIABLE_GROUP_RE.match(dd.variable_group):
+        raise RegistryError(f"defectdojo.variable_group {dd.variable_group!r} is not a valid variable group name")
+    if dd.minimum_severity not in DD_SEVERITIES:
+        raise RegistryError(f"defectdojo.minimum_severity must be one of {DD_SEVERITIES}")
+    return dd
+
+
 def load_registry(path: Path, known_tools: dict[str, str]) -> Registry:
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -328,7 +369,8 @@ def load_registry(path: Path, known_tools: dict[str, str]) -> Registry:
     default_pool = defaults.get("pool", {"vmImage": "ubuntu-latest"})
     if not isinstance(default_pool, dict) or not default_pool:
         raise RegistryError("defaults.pool must be a mapping, e.g. {name: MyPool} or {vmImage: ubuntu-latest}")
-    return Registry(security=security, apps=apps, default_pool=default_pool)
+    return Registry(security=security, apps=apps, default_pool=default_pool,
+                    defectdojo=_load_defectdojo(raw.get("defectdojo")))
 
 
 # --------------------------------------------------------------------------- #
@@ -505,6 +547,26 @@ def validate_policies(apps: list[App], known_tools: dict[str, str], today: dt.da
 POOL_FILES = ("modules/source-scan-job.yml", "modules/image-scan-job.yml", "templates/security-scan.yml")
 
 
+def render_defectdojo_variables(dd: DefectDojo) -> str:
+    """Job variables of every security job: the variable group holding the DefectDojo
+    API key (compile time: a template cannot read the registry)."""
+    lines = _header([
+        f"{GENERATED_MARKER} from apps/registry.yaml (defectdojo) - DO NOT EDIT.",
+        "Included in the variables of every security job (modules/*-scan-job.yml).",
+        "The URL and the import options are read at run time from the registry.",
+    ])
+    lines.append("variables:")
+    if dd.enabled:
+        lines += [
+            f"  - group: {_q(dd.variable_group)}   # holds the secret DEFECTDOJO_API_KEY (docs/defectdojo.md)",
+            "  - name: CISD_DEFECTDOJO",
+            "    value: 'on'",
+        ]
+    else:
+        lines += ["  - name: CISD_DEFECTDOJO", "    value: 'off'"]
+    return "\n".join(lines) + "\n"
+
+
 def check_pools(registry: Registry, root: Path = ROOT) -> list[str]:
     """Every security job runs on ONE agent pool: defaults.pool of the registry.
 
@@ -580,6 +642,7 @@ def generated_files(registry: Registry, targets: dict[str, str]) -> dict[Path, s
             files[app.stub_file()] = render_stub(app, registry.security)
     for target in ("source", "image"):
         files[Path("modules") / "generated" / f"{target}-tools.yml"] = render_tool_steps(target, targets)
+    files[Path("modules") / "generated" / "defectdojo-variables.yml"] = render_defectdojo_variables(registry.defectdojo)
     return files
 
 

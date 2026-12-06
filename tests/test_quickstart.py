@@ -46,6 +46,8 @@ class FakeAzure:
         self.aces: dict[tuple[str, str], dict[str, tuple[int, int]]] = {}
         self.environments: list[dict] = []
         self.queues: list[dict] = []
+        self.groups: list[dict] = []
+        self.group_permissions: list[tuple[str, int, list[int]]] = []
         self.queue_permissions: list[tuple[str, int, list[int]]] = []
         self.pools = [{"id": 9, "name": "Azure Pipelines"}, {"id": 12, "name": "ubuntu"}]
         caps = {"docker": "/usr/bin/docker", "git": "/usr/bin/git", "python3": "/usr/bin/python3"}
@@ -129,6 +131,18 @@ class FakeAzure:
             if not p:
                 raise qs.AzureError(404, rest)
             return p
+        if rest == "distributedtask/variablegroups" and method == "POST":
+            g = {**body, "id": 500 + len(self.groups)}
+            self.groups.append(g)
+            return g
+        m = re.match(r"^distributedtask/variablegroups/(\d+)$", rest)
+        if m and method == "PUT":
+            g = next(x for x in self.groups if x["id"] == int(m.group(1)))
+            g.update(body)
+            return g
+        if m and method == "DELETE":
+            self.groups = [x for x in self.groups if x["id"] != int(m.group(1))]
+            return {}
         if rest == "distributedtask/pools":
             name = params.get("poolName")
             return {"value": [p for p in self.pools if not name or p["name"] == name]}
@@ -172,6 +186,12 @@ class FakeAzure:
             return q
         if rest == "distributedtask/queues":
             return {"value": [q for q in self.queues if q["project"] == project["name"] and q["name"] == params["queueName"]]}
+        if rest == "distributedtask/variablegroups":
+            return {"value": [g for g in self.groups if g["name"] == params["groupName"] and any(
+                r["projectReference"]["name"] == project["name"] for r in g["variableGroupProjectReferences"])]}
+        if rest.startswith("pipelines/pipelinepermissions/variablegroup/"):
+            self.group_permissions.append((project["name"], int(rest.rsplit("/", 1)[1]), [p["id"] for p in body["pipelines"]]))
+            return {}
         if rest.startswith("pipelines/pipelinepermissions/queue/"):
             self.queue_permissions.append((project["name"], int(rest.rsplit("/", 1)[1]), [p["id"] for p in body["pipelines"]]))
             return {}
@@ -482,6 +502,46 @@ class TestSelfHostedPool(unittest.TestCase):
     def test_config_file_block(self):
         cfg = qs.load_config(ROOT / "quickstart" / "azure-demo.yaml")
         self.assertEqual(cfg.pool, {"name": "ubuntu", "demands": ["Agent.Name -equals ubuntu-01"]})
+
+
+class TestDefectDojo(unittest.TestCase):
+    def run_with_dojo(self, fake, apply=True):
+        cfg = config()
+        cfg.queue_runs = cfg.test_pull_requests = False
+        cfg.defectdojo_url = "http://192.168.1.50:8080"
+        lines = []
+        q = qs.Quickstart(cfg, fake, apply, out=lines.append, sleep=lambda s: None)
+        q.check_defectdojo = lambda: "dd-key"
+        return q.run(), "\n".join(lines), cfg
+
+    def test_registry_and_variable_groups(self):
+        fake = FakeAzure(projects=["security-centralization", "commercial-web-app"])
+        code, out, cfg = self.run_with_dojo(fake)
+        self.assertEqual(code, 0, out)
+        registry = yaml.safe_load(fake.files("security-centralization", "security-centralization")["/apps/registry.yaml"])
+        self.assertEqual(registry["defectdojo"]["url"], "http://192.168.1.50:8080")
+        self.assertTrue(registry["defectdojo"]["enabled"])
+        generated = fake.files("security-centralization", "security-centralization")["/modules/generated/defectdojo-variables.yml"]
+        self.assertIn(b"group: cisd-defectdojo", generated)
+        self.assertEqual(sorted(g["variableGroupProjectReferences"][0]["projectReference"]["name"] for g in fake.groups),
+                         ["commercial-web-app", "security-centralization"])
+        secret = fake.groups[0]["variables"]["DEFECTDOJO_API_KEY"]
+        self.assertEqual(secret, {"value": "dd-key", "isSecret": True})
+        self.assertEqual({p for p, _, _ in fake.group_permissions}, {"commercial-web-app", "security-centralization"})
+        # destroy removes them
+        lines = []
+        c = qs.Cleanup(cfg, fake, True, out=lines.append, sleep=lambda s: None, confirm=lambda org: True)
+        self.assertEqual(c.run(), 0, "\n".join(lines))
+        self.assertEqual(fake.groups, [])
+
+    def test_foreign_group_is_kept_on_destroy(self):
+        fake = FakeAzure(projects=["security-centralization", "commercial-web-app"])
+        code, out, cfg = self.run_with_dojo(fake)
+        fake.groups[0]["description"] = "made by someone else"
+        lines = []
+        qs.Cleanup(cfg, fake, True, out=lines.append, sleep=lambda s: None, confirm=lambda org: True).run()
+        self.assertEqual(len(fake.groups), 1)
+        self.assertIn("not created by the quickstart - kept", "\n".join(lines))
 
 
 class TestProtectedBranch(unittest.TestCase):

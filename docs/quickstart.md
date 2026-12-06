@@ -23,6 +23,8 @@ apps:
     image: false
 ```
 
+**DefectDojo (tuỳ chọn):** bỏ comment khối `defectdojo:` trong file config và điền URL. Script hỏi API key (hoặc đọc `DEFECTDOJO_API_KEY`), tạo variable group `cisd-defectdojo` chứa key ở dạng secret trong mọi project, và bật tích hợp trong registry. Xem [defectdojo.md](defectdojo.md).
+
 **Self-hosted agent:** khối `agent:` trong file config (pool `ubuntu`, agent `ubuntu-01`). Xoá khối này để dùng Microsoft-hosted. Agent cần Docker, git, `python3` + `python3-venv`, `shellcheck`: xem [self-hosted-agents.md](self-hosted-agents.md). Với self-hosted, bạn không cần xin free grant ở mục 1.3.
 
 ## 2. Chạy

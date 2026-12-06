@@ -26,6 +26,11 @@ agent:
   pool: ubuntu                         # self-hosted agent pool (Organization settings > Agent pools)
   name: ubuntu-01                      # optional: pin every job to this agent of the pool
 
+# Central findings store (docs/defectdojo.md). Uncomment once DefectDojo runs; the URL
+# must be reachable FROM THE AGENTS. The API key is read from DEFECTDOJO_API_KEY or asked.
+# defectdojo:
+#   url: http://<ip-of-ubuntu-01>:8080
+
 options:
   test_pull_requests: true             # branch test/security-gate with vulnerable code + PR per app
   queue_runs: true                     # run the app pipelines, full scans and selftest once

@@ -28,6 +28,8 @@ tools/<name>/
 | `TOOL_FORMAT` | ✔ | Parser của gate: `sarif` (mọi tool xuất SARIF 2.1.0), hoặc `gitleaks`, `semgrep`, `trivy` |
 | `TOOL_SUPPRESSION_FILES` | | Các file trong repo app có thể làm tool im lặng. `prepare-target.sh` vô hiệu hoá chúng ở mọi cấp thư mục |
 | `TOOL_TARGET` | | `source` (mặc định, scan bản checkout của repo app) hoặc `image` (scan `$IMAGE_TAR`, chạy ở stage `security_image`) |
+| `TOOL_SCOPE` | | `full` (mặc định: mỗi report phủ toàn bộ), `history` (chỉ các commit của `SCAN_HISTORY_RANGE`) hoặc `baseline` (chỉ finding mới kể từ `SCAN_BASELINE_SHA`). Dùng để biết report có đầy đủ không khi đồng bộ sang DefectDojo: chỉ report đầy đủ mới được phép đóng finding cũ |
+| `TOOL_DEFECTDOJO_SCAN_TYPE` | | Tên parser DefectDojo đọc `<tool>.json`, ví dụ `Gitleaks Scan`, `Semgrep JSON Report`, `Trivy Scan`, `SARIF`. Mặc định theo `TOOL_FORMAT` |
 | `TOOL_SETTINGS` | | Các biến môi trường plugin đọc ngoài contract (ví dụ `SEMGREP_RULESETS`). Chỉ đặt được trong `settings` của registry; script scan nạp lại chúng từ registry trước khi chạy, nên pipeline của app không tiêm giá trị khác vào được. Registry từ chối setting không được plugin nào khai báo |
 | `TOOL_DESCRIPTION` | | Mô tả ngắn |
 

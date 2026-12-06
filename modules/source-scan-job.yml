@@ -44,6 +44,8 @@ jobs:
           appRepo: ${{ parameters.appRepo }}
           mode: ${{ parameters.mode }}
           target: source
+      # DefectDojo API key (variable group) when the integration is enabled
+      - template: generated/defectdojo-variables.yml
     steps:
       - checkout: ${{ parameters.securityRepo }}
         path: s/sec

@@ -78,6 +78,8 @@ PROJECT_VIEW = 1    # GENERIC_READ = "View project-level information"
 TEST_BRANCH = "test/security-gate"
 UPDATE_BRANCH = "quickstart/update"
 REVIEWER_MESSAGE = "Pipeline changes need Security team approval"
+DD_GROUP = "cisd-defectdojo"
+DD_GROUP_NOTE = "DefectDojo API key for the cisd-security jobs (created by scripts/quickstart_azure.py)"
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", ".venv", "venv", "compliance-report", ".idea", ".vscode"}
 SKIP_FILES = {".DS_Store", "Thumbs.db"}
 
@@ -122,6 +124,7 @@ class Config:
     queue_runs: bool = True
     agent_pool: str | None = None        # self-hosted pool; None = Microsoft-hosted ubuntu-latest
     agent_name: str | None = None        # optional: pin the jobs to one agent of the pool
+    defectdojo_url: str | None = None    # central findings store, as reachable from the agents
 
     @property
     def pool(self) -> dict:
@@ -187,7 +190,8 @@ def load_config(path: Path) -> Config:
     return Config(security=security, tag=str(raw.get("envelope_tag") or "v2"), apps=apps,
                   test_pull_requests=bool(opts.get("test_pull_requests", True)),
                   queue_runs=bool(opts.get("queue_runs", True)),
-                  agent_pool=pool_name, agent_name=agent_name)
+                  agent_pool=pool_name, agent_name=agent_name,
+                  defectdojo_url=str((raw.get("defectdojo") or {}).get("url") or "").rstrip("/") or None)
 
 
 # --------------------------------------------------------------------------- #
@@ -218,6 +222,8 @@ def demo_registry(cfg: Config, original: str) -> str:
         "version": data.get("version", 2),
         "security": {"project": cfg.security.project, "repository": cfg.security.repo,
                      "envelope_ref": f"refs/tags/{cfg.tag}"},
+        **({"defectdojo": {"enabled": True, "url": cfg.defectdojo_url, "variable_group": DD_GROUP,
+                           "product_type": "cisd-security"}} if cfg.defectdojo_url else {}),
         "defaults": defaults,
         "apps": [
             {"name": a.name,
@@ -494,6 +500,7 @@ class Quickstart:
         self.pending_prs: set[str] = set()     # repos updated through a PR (not merged yet)
         self.queues: dict[str, dict[str, int]] = {}   # project -> pool name -> queue id
         self.pool_id: int | None = None
+        self.dd_key: Callable[[], str] = read_defectdojo_key
 
     # ---------------------------------------------------------------- helpers
     def log(self, msg: str) -> None:
@@ -728,6 +735,56 @@ class Quickstart:
                     params={"authorizePipelines": "false"})["id"]
             if qid:
                 self.queues.setdefault(project, {})[cfg.agent_pool] = qid
+
+    def check_defectdojo(self) -> str | None:
+        """Is DefectDojo reachable from here with the key? (the agents may still reach it when we cannot)"""
+        url = self.cfg.defectdojo_url
+        key = self.dd_key()
+        try:
+            req = urllib.request.Request(f"{url}/api/v2/user_profile/",
+                                         headers={"Authorization": f"Token {key}", "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                user = (json.loads(resp.read().decode() or "{}").get("user") or {}).get("username", "?")
+            self.log(f"  = DefectDojo {url}: key of user '{user}' accepted")
+        except urllib.error.HTTPError as exc:
+            self.warn(f"DefectDojo {url} rejected the API key (HTTP {exc.code}) - check DEFECTDOJO_API_KEY")
+        except (urllib.error.URLError, OSError) as exc:
+            self.warn(f"DefectDojo {url} is not reachable from this computer ({getattr(exc, 'reason', exc)}); "
+                      "the agents must reach it")
+        return key
+
+    def ensure_defectdojo_groups(self) -> None:
+        """Variable group with the secret DEFECTDOJO_API_KEY in every project, usable by its pipelines."""
+        if not self.cfg.defectdojo_url:
+            self.log("  (DefectDojo not configured)")
+            return
+        key = self.check_defectdojo()
+        for project in self.cfg.projects:
+            info = self.projects.get(project)
+            if not info:
+                self.doing(f"variable group {DD_GROUP} in project {project}")
+                continue
+            groups = self.c.call("GET", self.c.proj(project, "distributedtask/variablegroups"),
+                                 params={"groupName": DD_GROUP}).get("value", [])
+            body = {"name": DD_GROUP, "description": DD_GROUP_NOTE, "type": "Vsts",
+                    "variables": {"DEFECTDOJO_API_KEY": {"value": key, "isSecret": True}},
+                    "variableGroupProjectReferences": [{"name": DD_GROUP, "description": DD_GROUP_NOTE,
+                                                        "projectReference": {"id": info["id"], "name": project}}]}
+            if groups:
+                group = groups[0]
+                if self.doing(f"update secret DEFECTDOJO_API_KEY of variable group {project}/{DD_GROUP}"):
+                    self.c.call("PUT", self.c.org(f"distributedtask/variablegroups/{group['id']}"), body)
+            elif self.doing(f"variable group {project}/{DD_GROUP} with the secret DEFECTDOJO_API_KEY"):
+                group = self.c.call("POST", self.c.org("distributedtask/variablegroups"), body)
+            else:
+                continue
+            defs = [d for d in self.defs.values() if d["_project"] == project]
+            if defs and self.doing(f"authorize {len(defs)} pipeline(s) of {project} to use {DD_GROUP}"):
+                try:
+                    self.c.call("PATCH", self.c.proj(project, f"pipelines/pipelinepermissions/variablegroup/{group['id']}"),
+                                {"pipelines": [{"id": d["id"], "authorized": True} for d in defs]}, api=PREVIEW)
+                except AzureError as exc:
+                    self.warn(f"authorizing {DD_GROUP} in {project} failed ({exc}): click 'Permit' on the first run")
 
     def authorize_pool(self) -> None:
         """Let the quickstart's pipelines use the self-hosted pool without a 'Permit' click."""
@@ -972,6 +1029,7 @@ class Quickstart:
             self.authorize([app.name, f"sec-{app.name}-pr"], sec)
             self.authorize([f"sec-{app.name}-pr", f"sec-{app.name}-full", app.name], app.ref)
         self.authorize_pool()
+        self.ensure_defectdojo_groups()
 
         self.log("\n[6/8] Branch policies")
         for app in cfg.apps:
@@ -1128,6 +1186,20 @@ class Cleanup(Quickstart):
                              lambda p=app.ref.project, i=env["id"]: self.c.call(
                                  "DELETE", self.c.proj(p, f"distributedtask/environments/{i}"), api=PREVIEW))
 
+    def find_defectdojo_groups(self) -> None:
+        for project in self.cfg.projects:
+            info = self.projects.get(project)
+            if not info:
+                continue
+            for g in self.c.call("GET", self.c.proj(project, "distributedtask/variablegroups"),
+                                 params={"groupName": DD_GROUP}).get("value", []):
+                if g.get("description") != DD_GROUP_NOTE:
+                    self.warn(f"variable group {project}/{DD_GROUP} was not created by the quickstart - kept")
+                    continue
+                self.add("environment", f"variable group {project}/{DD_GROUP}",
+                         lambda i=g["id"], pid=info["id"]: self.c.call(
+                             "DELETE", self.c.org(f"distributedtask/variablegroups/{i}"), params={"projectIds": pid}))
+
     def find_acl(self) -> None:
         seen = set()
         for app in self.cfg.apps:
@@ -1245,6 +1317,7 @@ class Cleanup(Quickstart):
         pr_gate_ids = {i for n, i in pipeline_ids.items() if n.endswith("-pr")}
         self.find_prs_policies_refs(pr_gate_ids)
         self.find_environments()
+        self.find_defectdojo_groups()
         self.find_acl()
         self.find_repos_projects()
 
@@ -1282,6 +1355,15 @@ class Cleanup(Quickstart):
 def ask_confirmation(org: str) -> bool:
     answer = input(f"\nThis DELETES the items above. Type the organisation name ({org}) to continue: ")
     return answer.strip() == org
+
+
+def read_defectdojo_key() -> str:
+    key = os.environ.get("DEFECTDOJO_API_KEY", "").strip()
+    if not key:
+        key = getpass.getpass("DefectDojo API v2 key (input hidden): ").strip()
+    if not key:
+        raise SystemExit("a DefectDojo API key is required (DEFECTDOJO_API_KEY or prompt)")
+    return key
 
 
 def read_pat() -> str:

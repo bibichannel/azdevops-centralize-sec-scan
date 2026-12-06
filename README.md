@@ -77,6 +77,7 @@ cisd-security/
 │   ├── security_gate.py           # gate trung tâm (+ switches, metrics.json)
 │   ├── generate_pipelines.py      # registry → file generated (+ --check)
 │   ├── compliance_audit.py        # kiểm tra tuân thủ qua REST API
+│   ├── defectdojo_import.py       # gửi report sang DefectDojo (tuỳ chọn)
 │   ├── onboard_azure.py           # tạo pipeline + branch policy bằng az CLI
 │   ├── configure_checks.py        # gắn Required template check
 │   └── quickstart_azure.py        # dựng môi trường test bằng 1 lệnh (REST API, không cần git/az)
@@ -107,6 +108,7 @@ cisd-security/
 | Vì sao thiết kế như vậy | [docs/design-decisions.md](docs/design-decisions.md) |
 | Windows, không có make | [docs/windows.md](docs/windows.md) |
 | Self-hosted agent | [docs/self-hosted-agents.md](docs/self-hosted-agents.md) |
+| Xem findings tập trung (DefectDojo) | [docs/defectdojo.md](docs/defectdojo.md) |
 | Lỗi thường gặp | [docs/troubleshooting.md](docs/troubleshooting.md) |
 
 ## Bắt đầu nhanh

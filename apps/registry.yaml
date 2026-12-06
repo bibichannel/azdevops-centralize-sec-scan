@@ -15,6 +15,15 @@
 #   repository         repository name (default cisd-security)
 #   envelope_ref       release app pipelines pin (refs/tags/vN), see docs/releasing.md
 #
+# defectdojo:          central findings store (docs/defectdojo.md), optional
+#   enabled            send the findings of default-branch and full scans to DefectDojo
+#   url                DefectDojo base URL, as reachable FROM THE AGENTS
+#   variable_group     variable group (in every project with pipelines) holding the
+#                      SECRET variable DEFECTDOJO_API_KEY (default cisd-defectdojo)
+#   product_type       product type the products (one per app) are created in
+#   minimum_severity   Info | Low | Medium | High | Critical (default Info)
+#   verify_tls         false only for a test instance with a self-signed certificate
+#
 # Per-app keys (all optional except name; defaults come from `defaults`):
 #   name            id used for file names, policy overrides, exceptions, switches and
 #                   the `appName` parameter of the app's pipeline
@@ -50,6 +59,12 @@ security:
   project: dev-01                      # project that holds the cisd-security repository
   repository: cisd-security
   envelope_ref: refs/tags/v2
+
+defectdojo:
+  enabled: false
+  url: https://defectdojo.example.com
+  variable_group: cisd-defectdojo
+  product_type: cisd-security
 
 defaults:
   project: dev-01                      # Azure DevOps project of the app repos

@@ -24,6 +24,18 @@ steps:
     displayName: Security gate (${{ parameters.target }})
     condition: and(succeededOrFailed(), eq(variables['SCAN_PREPARED'], 'true'))
 
+  # Central findings store (docs/defectdojo.md): same job as the scan, so the
+  # reports cannot be altered in between. Never changes the gate decision.
+  - bash: |
+      set -euo pipefail
+      source "$SEC_DIR/scripts/common.sh"
+      python "$SEC_DIR/scripts/defectdojo_import.py"
+    displayName: Send findings to DefectDojo
+    condition: and(succeededOrFailed(), eq(variables['SCAN_PREPARED'], 'true'), eq(variables['CISD_DEFECTDOJO'], 'on'))
+    continueOnError: true
+    env:
+      DEFECTDOJO_API_KEY: $(DEFECTDOJO_API_KEY)
+
   # Raw reports, gate-result.json (fingerprints for exceptions), metrics.json,
   # resolved.json, SBOM and the summary.
   - task: PublishPipelineArtifact@1
