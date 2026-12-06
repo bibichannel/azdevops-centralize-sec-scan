@@ -28,8 +28,8 @@ agent:
 
 # Central findings store (docs/defectdojo.md). Uncomment once DefectDojo runs; the URL
 # must be reachable FROM THE AGENTS. The API key is read from DEFECTDOJO_API_KEY or asked.
-# defectdojo:
-#   url: http://<ip-of-ubuntu-01>:8080
+defectdojo:
+  url: http://192.168.56.3:8080
 
 options:
   test_pull_requests: true             # branch test/security-gate with vulnerable code + PR per app

@@ -44,24 +44,61 @@ def parse_multipart(body: bytes, content_type: str) -> tuple[dict[str, str], byt
 
 
 class FakeDojo(BaseHTTPRequestHandler):
-    requests: list = []
+    requests: list = []      # reimports
+    calls: list = []         # enrichment calls (method, path, body)
+    findings: list = []      # returned for GET findings/?test=
     status = 201
+
+    def _json(self, code, data):
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(data).encode())
 
     def do_POST(self):  # noqa: N802
         body = self.rfile.read(int(self.headers["Content-Length"]))
-        fields, content = parse_multipart(body, self.headers["Content-Type"])
-        FakeDojo.requests.append({"path": self.path, "auth": self.headers["Authorization"],
-                                  "fields": fields, "file": content})
-        self.send_response(FakeDojo.status)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(json.dumps({"test_id": 7, "product_id": 3}).encode())
+        if self.path.startswith("/api/v2/reimport-scan/"):
+            fields, content = parse_multipart(body, self.headers["Content-Type"])
+            FakeDojo.requests.append({"path": self.path, "auth": self.headers["Authorization"],
+                                      "fields": fields, "file": content})
+            return self._json(FakeDojo.status, {"test_id": 7, "product_id": 3, "engagement_id": 5})
+        FakeDojo.calls.append(("POST", self.path, json.loads(body)))
+        return self._json(201, {})
+
+    def do_PATCH(self):  # noqa: N802
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        FakeDojo.calls.append(("PATCH", self.path, body))
+        return self._json(200, {})
+
+    def do_GET(self):  # noqa: N802
+        FakeDojo.calls.append(("GET", self.path, None))
+        return self._json(200, {"results": FakeDojo.findings, "next": None})
 
     def log_message(self, *args):
         pass
 
 
 class RegistryTestCase(unittest.TestCase):
+    def test_match_and_links(self):
+        gate_findings = [
+            {"tool": "trivy", "rule_id": "CVE-2026-25645", "path": "requirements.txt", "line": None,
+             "package": "requests", "status": "warning"},
+            {"tool": "trivy", "rule_id": "CVE-2026-1", "path": "requirements.txt", "package": "urllib3", "status": "blocking"},
+        ]
+        dd = {"title": "CVE-2026-25645 Requests 2.32.4", "file_path": "requirements.txt", "component_name": "requests",
+              "vulnerability_ids": [{"vulnerability_id": "CVE-2026-25645"}]}
+        self.assertEqual(ddi.match(dd, gate_findings)["status"], "warning")
+        self.assertIsNone(ddi.match({"title": "other", "file_path": "x.py"}, gate_findings))
+        with mock.patch.dict(os.environ, {"SYSTEM_COLLECTIONURI": "https://dev.azure.com/org/",
+                                          "SYSTEM_TEAMPROJECT": "My Proj", "BUILD_BUILDID": "55"}):
+            links = ddi.Links("https://dev.azure.com/org/p/_git/app", "abc")
+        self.assertEqual(links.run, "https://dev.azure.com/org/My%20Proj/_build/results?buildId=55")
+        self.assertEqual(links.file("src/app.py", 12),
+                         "https://dev.azure.com/org/p/_git/app?path=/src/app.py&version=GCabc&line=12&lineEnd=12"
+                         "&lineStartColumn=1&lineEndColumn=1&lineStyle=plain&_a=contents")
+        self.assertEqual(links.file("sha256:abcd", None), "")
+
+
     def test_block_and_generated_variables(self):
         base = BASE.replace("defaults:", "defectdojo:\n  enabled: true\n  url: http://dojo.local:8080/\n"
                                           "  variable_group: dojo-keys\ndefaults:", 1)
@@ -108,7 +145,7 @@ class ImportTestCase(unittest.TestCase):
         cls.server.shutdown()
 
     def setUp(self):
-        FakeDojo.requests, FakeDojo.status = [], 201
+        FakeDojo.requests, FakeDojo.calls, FakeDojo.findings, FakeDojo.status = [], [], [], 201
         self.tmp = tempfile.TemporaryDirectory()
         d = Path(self.tmp.name)
         self.config, self.reports = d / "config", d / "reports"
@@ -202,6 +239,37 @@ class ImportTestCase(unittest.TestCase):
         (self.config / "apps" / "registry.yaml").write_text(text)
         self.assertEqual(self.run_import(), 1)
         self.assertIn("cannot reach DefectDojo", self.out)
+
+    def test_context_is_added_to_engagement_product_and_findings(self):
+        (self.reports / "gate-result.json").write_text(json.dumps({"findings": [
+            {"tool": "semgrep", "rule_id": "python.lang.eval", "path": "app.py", "line": 4, "status": "blocking",
+             "exception_ref": None}]}))
+        FakeDojo.findings = [
+            {"id": 11, "title": "eval", "vuln_id_from_tool": "python.lang.eval", "file_path": "app.py", "line": 4,
+             "tags": ["semgrep"], "notes": []},
+            {"id": 12, "title": "old one", "file_path": "x.py", "line": 1, "tags": ["gate-warning", "target-source"],
+             "notes": [99]},
+        ]
+        env = {"SYSTEM_COLLECTIONURI": "https://dev.azure.com/org/", "SYSTEM_TEAMPROJECT": "dev-01",
+               "SCAN_TOOLS": "semgrep"}
+        self.assertEqual(self.run_import(**env), 0, self.out)
+        calls = {(m, p.split("?")[0]): b for m, p, b in FakeDojo.calls}
+        eng = calls[("PATCH", "/api/v2/engagements/5/")]
+        self.assertEqual((eng["commit_hash"], eng["build_id"], eng["branch_tag"]), ("abc123", "42", "main"))
+        self.assertIn("buildId=42", eng["description"])
+        self.assertEqual(calls[("PATCH", "/api/v2/findings/11/")]["tags"], ["semgrep", "target-source", "gate-blocking"])
+        self.assertEqual(calls[("PATCH", "/api/v2/findings/12/")]["tags"], ["target-source"])  # no longer matched
+        note = calls[("POST", "/api/v2/findings/11/notes/")]["entry"]
+        self.assertIn("Gate decision: BLOCKING", note)
+        self.assertIn("Policy for semgrep: fail on", note)
+        self.assertIn("path=/app.py&version=GCabc123&line=4", note)
+        self.assertIn("_build/results?buildId=42", note)
+        self.assertNotIn(("POST", "/api/v2/findings/12/notes/"), calls)        # already has a note
+        product = calls[("PATCH", "/api/v2/products/3/")]
+        self.assertIn("Azure DevOps project dev-01", product["description"])
+        self.assertIn("cisd-security", product["tags"])
+        # the finding text sent by the parser is untouched (deduplication)
+        self.assertFalse(any("description" in (b or {}) for m, p, b in FakeDojo.calls if "/findings/" in p))
 
     def test_image_target(self):
         (self.reports / "trivy-image.json").write_text("{}")

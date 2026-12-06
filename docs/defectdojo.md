@@ -32,6 +32,21 @@ security job (source / image)
 - **Không ảnh hưởng gate:** bước này chạy sau gate với `continueOnError`. DefectDojo không truy cập được thì run báo *partially succeeded* kèm cảnh báo, nhưng quyết định pass/fail không đổi.
 - Mỗi lần gửi kèm commit, build id, link repo và tag `cisd-security,<source|image>,<mode>`.
 
+### Context thêm vào sau mỗi lần import
+
+Parser của DefectDojo chỉ biết nội dung report, nên `scripts/defectdojo_import.py` bổ sung:
+
+| Ở đâu | Thêm gì |
+|---|---|
+| Product | Mô tả: project / repository Azure DevOps, default branch; tag `cisd-security`, `azdo-<project>` |
+| Engagement `<default branch>` | `branch_tag`, `commit_hash`, `build_id`, link repo, link tới **run mới nhất** |
+| Finding (mỗi lần) | Tag `gate-blocking` / `gate-warning` / `gate-info` / `gate-suppressed` theo quyết định của gate ở lần quét này, và `target-source` / `target-image` |
+| Finding (lần đầu thấy) | Một note `[cisd-security]`: quyết định gate và policy của tool, exception đang áp dụng, link **file:dòng tại đúng commit đã quét**, link commit, link pipeline run, cách xin exception |
+
+- Lọc trong DefectDojo theo tag `gate-blocking` để thấy đúng những gì đang chặn merge/deploy.
+- Thông tin theo từng run chỉ nằm ở tag / note / engagement, **không** sửa title/description của finding, để deduplication của DefectDojo không bị ảnh hưởng.
+- Giới hạn do bản thân scanner: Trivy (fs/image) không có số dòng, chỉ có file manifest (`requirements.txt`) hoặc layer; Gitleaks che secret; Semgrep bản OSS có thể không kèm đoạn code (`requires login`), nên link file:dòng là cách xem code.
+
 ## 1. Dựng DefectDojo (thử trên `ubuntu-01`)
 
 Theo hướng dẫn Docker chính thức của DefectDojo (`readme-docs/DOCKER.md` trong repo của họ):
