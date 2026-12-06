@@ -1,114 +1,148 @@
-# Cấu hình Azure DevOps từng bước
+# Cài đặt trên Azure DevOps từng bước
 
-Giả định: một Azure DevOps organization. cicd-security và các app có thể nằm cùng project hoặc khác project (mục 10).
+Trang này dành cho người triển khai hệ thống cho cả công ty. Nó đi qua mọi bước cần làm trên Azure DevOps. Nếu chỉ muốn thử nhanh, dùng [quickstart.md](quickstart.md).
 
-Thứ tự: đưa repo lên (1) → khai báo app (2) → bảo vệ cicd-security (6) → onboard từng app (3–5) → pipeline của app (7) → Required template check (8) → compliance audit (9) → kiểm thử (11).
+Giả định bạn có một organization Azure DevOps. Repo cicd-security và repo của các app có thể nằm chung một project hoặc ở các project khác nhau (xem mục 10).
+
+Nên làm theo thứ tự này:
+
+1. Đưa repo cicd-security lên Azure Repos (mục 1).
+2. Khai báo các app trong registry (mục 2).
+3. Bảo vệ repo cicd-security (mục 6). Làm sớm để không ai sửa được repo trong lúc bạn cài đặt.
+4. Đăng ký từng app: tạo pipeline, cấp quyền, đặt branch policy (mục 3 tới 5).
+5. Cài pipeline cho app (mục 7).
+6. Gắn Required template check (mục 8).
+7. Cài compliance audit (mục 9).
+8. Kiểm tra toàn bộ (mục 11).
 
 ## 1. Đưa cicd-security lên Azure Repos
 
 ```bash
 git remote add origin https://dev.azure.com/<org>/<project>/_git/cicd-security
 git push -u origin main
-git tag v2 && git push origin v2          # release đầu tiên của envelope (docs/releasing.md)
+git tag v2 && git push origin v2          # phiên bản envelope đầu tiên (xem releasing.md)
 ```
 
-- Default branch **phải là `main`**. Pipeline do security sở hữu và cấu hình (registry, policy, switch) luôn được đọc từ `main`.
-- Pipeline của app pin envelope theo tag (`refs/tags/v2`).
+- Nhánh mặc định phải là `main`. Các pipeline của team Security và các thiết lập (registry, policy, kill switch) luôn được đọc từ nhánh này.
+- Pipeline của app dùng envelope theo tag (`refs/tags/v2`), không theo nhánh.
 
 ## 2. Khai báo app trong registry
 
-Sửa `apps/registry.yaml`: `security.project` (project chứa cicd-security), `defaults.project`, danh sách `apps` (mỗi app `pipeline: envelope` hoặc `managed`, `image.required`). Rồi:
+Mở `apps/registry.yaml` và sửa:
+
+- `security.project`: project chứa repo cicd-security.
+- `defaults.project`: project mặc định của các app.
+- Danh sách `apps`. Với mỗi app, chọn `pipeline: envelope` nếu team đã có pipeline riêng, hoặc `pipeline: managed` nếu chưa. Đặt `image.required` nếu app bắt buộc có container image.
+
+Sau đó chạy:
 
 ```bash
-python tasks.py generate   # apps/<app>/security-*.yml, apps/<app>/app-pipeline.yml, modules/generated/
+python tasks.py generate   # sinh apps/<app>/security-*.yml, apps/<app>/app-pipeline.yml, modules/generated/
 python tasks.py check
 ```
 
-Commit cả file được sinh ra. Không sửa tay file trong `apps/<app>/` và `modules/generated/`.
+Commit cả các file vừa được sinh ra. Không sửa tay các file trong `apps/<app>/` và `modules/generated/`, vì lần `generate` sau sẽ ghi đè.
 
-## 3. Tạo pipeline do security sở hữu + branch policy
+## 3. Tạo pipeline của team Security và branch policy
 
-**Cách 1 — script** (cần `az` CLI + extension `azure-devops`):
+Có hai cách.
+
+Cách 1 là dùng script. Cần cài `az` CLI và extension `azure-devops`.
 
 ```bash
 python scripts/onboard_azure.py --org https://dev.azure.com/<org> --app dev-01 \
     --pipeline-reviewers security-team@<company>              # xem trước
-python scripts/onboard_azure.py ... --apply                     # thực thi
+python scripts/onboard_azure.py ... --apply                     # thực hiện
 ```
 
-Script tạo `sec-<app>-pr` (+ Build Validation), `sec-<app>-full`, `sec-<app>-ci` (chỉ app `managed`), và required reviewer trên `/azure-pipelines.yml` (app `envelope`). Cuối output là danh sách việc còn phải làm tay.
+Script tạo các thứ sau:
 
-**Cách 2 — thủ công:** **Pipelines → New pipeline → Azure Repos Git → cicd-security → Existing Azure Pipelines YAML file**, đặt trong folder `\security\<app>`, chọn **Save** (không Run):
+- Pipeline `sec-<app>-pr` và gắn nó làm Build Validation cho nhánh chính của app.
+- Pipeline `sec-<app>-full`.
+- Pipeline `sec-<app>-ci`, chỉ cho app `managed`.
+- Required reviewer trên `/azure-pipelines.yml`, chỉ cho app `envelope`.
 
-| Pipeline | File | Project | Khi nào |
+Cuối output là danh sách việc bạn còn phải làm bằng tay.
+
+Cách 2 là làm bằng tay. Vào **Pipelines → New pipeline → Azure Repos Git → cicd-security → Existing Azure Pipelines YAML file**. Đặt pipeline trong thư mục `\security\<app>`. Chọn **Save**, không chọn Run.
+
+| Pipeline | File | Đặt ở project nào | Khi nào cần |
 |---|---|---|---|
-| `sec-<app>-pr` | `/apps/<app>/security-pr.yml` | **project của app** | mọi app |
-| `sec-<app>-full` | `/apps/<app>/security-full.yml` | project của cicd-security | mọi app |
-| `sec-<app>-ci` | `/apps/<app>/security-ci.yml` | project của cicd-security | `pipeline: managed` |
+| `sec-<app>-pr` | `/apps/<app>/security-pr.yml` | Project của app | Mọi app |
+| `sec-<app>-full` | `/apps/<app>/security-full.yml` | Project của cicd-security | Mọi app |
+| `sec-<app>-ci` | `/apps/<app>/security-ci.yml` | Project của cicd-security | App `pipeline: managed` |
 
-Một lần duy nhất (project của cicd-security): `cicd-security-selftest` (`/pipelines/selftest.yml`), `cicd-security-compliance` (`/pipelines/compliance-audit.yml`), và nếu cần `cicd-security-generate` (`/pipelines/generate.yml`, xem [windows.md](windows.md)).
+Ngoài ra cần tạo một lần, trong project của cicd-security:
+
+- `cicd-security-selftest` từ `/pipelines/selftest.yml`.
+- `cicd-security-compliance` từ `/pipelines/compliance-audit.yml`.
+- `cicd-security-generate` từ `/pipelines/generate.yml`, chỉ khi cần (xem [windows.md](windows.md)).
 
 ## 4. Quyền
 
-| Identity | Quyền | Để làm gì |
+Mỗi project có một tài khoản build service để chạy pipeline. Tài khoản này cần quyền đọc đúng repo:
+
+| Tài khoản | Quyền | Để làm gì |
 |---|---|---|
-| `<project app> Build Service (<org>)` | **Read** trên repo `cicd-security` | Pipeline của app tải envelope + module; job bảo mật fetch cấu hình từ `main`; `sec-<app>-pr` đọc YAML |
-| `<project app> Build Service (<org>)` | **Read** trên repo app | Checkout (thường đã có sẵn) |
-| `<project security> Build Service (<org>)` | **Read** trên repo app | `sec-<app>-full` / `-ci` checkout code app |
-| `<project security> Build Service (<org>)` | Read code, View builds, View build pipeline (+ có thể Queue builds) trên các project được audit | Compliance audit ([compliance.md](compliance.md)) |
+| `<project app> Build Service (<org>)` | **Read** trên repo `cicd-security` | Pipeline của app tải envelope và module. Job bảo mật đọc thiết lập từ `main`. `sec-<app>-pr` đọc file YAML |
+| `<project app> Build Service (<org>)` | **Read** trên repo app | Checkout code (thường đã có sẵn) |
+| `<project security> Build Service (<org>)` | **Read** trên repo app | `sec-<app>-full` và `-ci` checkout code của app |
+| `<project security> Build Service (<org>)` | Read code, View builds, View build pipeline (có thể thêm Queue builds) trên các project được kiểm tra | Compliance audit ([compliance.md](compliance.md)) |
 
-- Giữ **Limit job authorization scope** ở trạng thái **bật**; cấp quyền tường minh như bảng trên.
-- **Cross-project:** quyền Read trên repo là **chưa đủ**. Identity còn cần *View project-level information* trên project chứa repo, nếu không git báo `TF401019 ... does not exist or you do not have permissions`. Cách đơn giản: thêm `<project pipeline> Build Service (<org>)` vào nhóm **Readers** của project kia. Cách hẹp hơn (như `quickstart_azure.py` làm): chỉ cấp *View project-level information* + Read trên đúng repo đó.
-- Nếu *Limit job authorization scope* bị **tắt**, job chạy bằng `Project Collection Build Service (<org>)`: cấp quyền cho identity đó thay vì build service của project.
-- **Permit:** lần chạy đầu tiên, mỗi pipeline dừng ở *"This pipeline needs permission to access a resource"*. Bấm **View → Permit** (repo app cho pipeline security; repo `cicd-security` cho pipeline của app). Với `sec-<app>-pr`, permit từ lần chạy đầu tiên do PR kích hoạt, hoặc thêm pipeline vào **Project settings → Repositories → <repo> → Security → Pipeline permissions**.
-- Giữ bật *Protect access to repositories in YAML pipelines*.
+Một số lưu ý:
 
-## 5. Branch policy trên default branch của app
+- Giữ tuỳ chọn *Limit job authorization scope* ở trạng thái bật. Tuỳ chọn này giới hạn pipeline chỉ thấy project của nó. Cấp quyền rõ ràng như bảng trên khi cần.
+- Đọc repo ở project khác cần thêm một quyền. Chỉ quyền Read trên repo là chưa đủ. Tài khoản còn cần quyền *View project-level information* trên project chứa repo, nếu không git sẽ báo `TF401019 ... does not exist or you do not have permissions`. Cách đơn giản là thêm `<project chứa pipeline> Build Service (<org>)` vào nhóm **Readers** của project kia. Cách chặt hơn, giống `quickstart_azure.py` đang làm, là chỉ cấp *View project-level information* và Read trên đúng repo đó.
+- Nếu *Limit job authorization scope* đang tắt, pipeline chạy bằng tài khoản `Project Collection Build Service (<org>)`. Khi đó cấp quyền cho tài khoản này thay vì build service của project.
+- Lần chạy đầu tiên, mỗi pipeline sẽ dừng với thông báo *"This pipeline needs permission to access a resource"*. Bấm **View → Permit**. Pipeline của team Security cần được phép dùng repo app. Pipeline của app cần được phép dùng repo `cicd-security`. Với `sec-<app>-pr`, bấm Permit ở lần chạy đầu do PR kích hoạt, hoặc thêm pipeline vào **Project settings → Repositories → <repo> → Security → Pipeline permissions**.
+- Giữ bật tuỳ chọn *Protect access to repositories in YAML pipelines*.
 
-Script ở mục 3 tạo hai policy. Làm tay: **Repos → Branches → `main` → Branch policies**:
+## 5. Branch policy trên nhánh chính của app
 
-- **Build Validation → +**: pipeline `sec-<app>-pr`, Trigger **Automatic**, **Required**, Build expiration **Immediately when main is updated**, display name `Security gate`.
-- **Automatically included reviewers → +** (app `envelope`): nhóm Security, **Required**, *Path filter* `/azure-pipelines.yml`, message "Pipeline changes need Security team approval".
-- Nên bật thêm: minimum reviewers, limit merge types.
+Script ở mục 3 đã tạo sẵn hai policy. Nếu làm bằng tay, vào **Repos → Branches → `main` → Branch policies**:
 
-Không ai push thẳng vào `main` được nữa; mọi thay đổi qua PR và qua *Security gate*.
+- Ở **Build Validation**, bấm **+**. Chọn pipeline `sec-<app>-pr`, Trigger **Automatic**, Policy requirement **Required**, Build expiration **Immediately when main is updated**, Display name `Security gate`.
+- Ở **Automatically included reviewers**, bấm **+** (chỉ cho app `envelope`). Chọn nhóm Security, **Required**, Path filter `/azure-pipelines.yml`, message "Pipeline changes need Security team approval".
+- Nên bật thêm: số người duyệt tối thiểu, và giới hạn kiểu gộp PR.
+
+Sau bước này, không ai đẩy thẳng code lên `main` được nữa. Mọi thay đổi phải qua PR và qua *Security gate*.
 
 ## 6. Bảo vệ chính cicd-security
 
-Nếu người khác sửa được cicd-security thì mọi lớp trên vô nghĩa.
+Repo cicd-security quyết định mọi thứ. Nếu người ngoài team Security sửa được repo này, mọi lớp bảo vệ khác đều vô nghĩa. Hãy làm các việc sau:
 
-1. **Branch policy trên `main`:**
-   - **Minimum number of reviewers: 2**, không cho người push tự duyệt, reset vote khi có push mới.
-   - Automatically included reviewers: nhóm *Security Team* (Required) cho toàn repo.
-   - Build Validation `cicd-security-selftest` (Required): chặn registry/policy sai, exception > 90 ngày, switch > 30 ngày, tool thiếu policy, file generated lệch, template tham chiếu file không tồn tại, test fail.
-2. **Quyền repo:** dev chỉ có **Read**. Chỉ Security team có Contribute, **Create tag** và **Force push** (dời tag, xem [releasing.md](releasing.md)).
-3. **Quyền pipeline:** trên folder `\security` (ở **mọi** project có pipeline security), *Edit build pipeline*, *Delete build pipeline*, *Administer build permissions* = **Deny** cho nhóm không phải Security. Người sửa được pipeline có thể đổi đường dẫn YAML sang repo của họ.
-4. Áp policy cho mọi nhánh (`*`) nếu dùng nhiều nhánh, để không ai trỏ pipeline sang nhánh chưa được duyệt.
+1. Đặt branch policy trên `main`:
+   - Cần ít nhất 2 người duyệt. Không cho người đẩy code tự duyệt. Huỷ phiếu duyệt khi có code mới được đẩy lên.
+   - Tự động thêm nhóm *Security Team* làm người duyệt bắt buộc cho toàn repo.
+   - Đặt `cicd-security-selftest` làm Build Validation bắt buộc. Pipeline này chặn các lỗi như: registry hoặc policy viết sai, exception quá 90 ngày, kill switch quá 30 ngày, công cụ chưa có policy, file sinh tự động không khớp, template trỏ tới file không tồn tại, test fail.
+2. Quyền trên repo: developer chỉ có **Read**. Chỉ team Security có quyền Contribute, **Create tag** và **Force push**. Force push cần để dời tag khi vá khẩn (xem [releasing.md](releasing.md)).
+3. Quyền trên pipeline: trên thư mục `\security` (ở mọi project có pipeline của team Security), đặt *Edit build pipeline*, *Delete build pipeline*, *Administer build permissions* thành **Deny** cho mọi nhóm ngoài team Security. Lý do: người sửa được pipeline có thể đổi nó sang chạy file YAML trong repo của họ.
+4. Nếu dùng nhiều nhánh, áp policy cho mọi nhánh (`*`). Như vậy không ai trỏ được pipeline sang một nhánh chưa được duyệt.
 
-## 7. Pipeline của app (envelope)
+## 7. Pipeline của app
 
-1. Gửi team file `apps/<app>/app-pipeline.yml`. Team đặt nó thành `azure-pipelines.yml` ở root repo, thay phần build/deploy ([for-app-teams.md](for-app-teams.md)).
-2. Tạo pipeline từ file đó trong project của app (team làm, hoặc lệnh `az pipelines create` mà `onboard_azure.py` in ra).
-3. Lần chạy đầu: **Permit** repo `cicd-security`.
-4. App `pipeline: managed` (chưa có pipeline riêng) dùng `sec-<app>-ci` thay thế. Khi team có pipeline: đổi sang `envelope`, generate, onboard lại, xoá `sec-<app>-ci`.
+1. Gửi file `apps/<app>/app-pipeline.yml` cho team app. Họ lưu nó thành `azure-pipelines.yml` ở thư mục gốc repo, rồi thay phần build và deploy mẫu ([for-app-teams.md](for-app-teams.md)).
+2. Tạo pipeline từ file đó trong project của app. Team app có thể tự làm, hoặc dùng lệnh `az pipelines create` mà `onboard_azure.py` in ra.
+3. Ở lần chạy đầu, bấm **Permit** cho repo `cicd-security`.
+4. App `pipeline: managed` chưa có pipeline riêng, nên dùng `sec-<app>-ci` để scan mỗi lần push. Khi team đã có pipeline: đổi app sang `envelope` trong registry, chạy `generate`, đăng ký lại, rồi xoá `sec-<app>-ci`.
 
 ## 8. Required template check
 
-Gắn lên environment / service connection dùng để deploy: [required-template-check.md](required-template-check.md).
+Gắn check này lên environment và service connection dùng để deploy. Hướng dẫn chi tiết ở [required-template-check.md](required-template-check.md).
 
 ## 9. Compliance audit
 
-Tạo pipeline `cicd-security-compliance`, cấp quyền (mục 4), sửa `policies/compliance.yaml` (danh sách project, repo bỏ qua): [compliance.md](compliance.md).
+Tạo pipeline `cicd-security-compliance`, cấp quyền như mục 4, rồi sửa `policies/compliance.yaml` (danh sách project cần kiểm tra, các repo được bỏ qua). Hướng dẫn chi tiết ở [compliance.md](compliance.md).
 
-## 10. App repo nằm ở project khác với cicd-security
+## 10. Khi repo app nằm ở project khác với cicd-security
 
-Ví dụ: cicd-security ở project `Security`, `dev-02` ở project `Shop`.
+Ví dụ: cicd-security ở project `Security`, còn app `dev-02` ở project `Shop`. Các pipeline được đặt như sau:
 
 | Pipeline | Project | Lý do |
 |---|---|---|
-| pipeline của app (`azure-pipelines.yml`) | **Shop** | Của team app |
-| `sec-dev-02-pr` | **Shop** | Build Validation chỉ chọn được pipeline cùng project với repo. YAML vẫn đọc từ `Security/cicd-security` |
-| `sec-dev-02-full` (`-ci`) | **Security** | Lịch / resource trigger hoạt động giữa các project trong cùng organization |
+| Pipeline của app (`azure-pipelines.yml`) | **Shop** | Đây là pipeline của team app |
+| `sec-dev-02-pr` | **Shop** | Build Validation chỉ chọn được pipeline cùng project với repo. File YAML vẫn được đọc từ `Security/cicd-security` |
+| `sec-dev-02-full` (và `-ci`) | **Security** | Lịch chạy và trigger theo repo vẫn hoạt động giữa các project trong cùng organization |
 
 ```
 Project Security                                   Project Shop
@@ -121,29 +155,32 @@ Project Security                                   Project Shop
 └──────────────────────────────────┘               └──────────────────────────────────────────┘
 ```
 
-Cấu hình:
-1. Registry: `project: Shop` cho app. Resource `security` trong starter đã ghi `Security/cicd-security`.
-2. `onboard_azure.py` tự đặt từng pipeline vào đúng project; thủ công thì với `-pr`: project `Shop` → New pipeline → Azure Repos Git → chọn project `Security` → `cicd-security` → `/apps/dev-02/security-pr.yml`.
-3. Quyền đọc chéo **hai chiều**: `Security Build Service` đọc `Shop/dev-02`; `Shop Build Service` đọc `Security/cicd-security` (và `Shop/dev-02`).
-4. Branch policy trên `Shop/dev-02` cần quyền Project Administrator của `Shop`.
-5. Khoá *Edit build pipeline* trên folder `\security` của project `Shop`.
+Các bước cấu hình:
 
-Project Administrator của `Shop` luôn xoá được branch policy. Cơ chế này bảo vệ trước developer, không trước admin của project đó; compliance audit sẽ báo khi policy biến mất. Hãy giới hạn số admin và theo dõi Auditing log.
+1. Trong registry, đặt `project: Shop` cho app. Khối `security` trong file mẫu đã ghi sẵn `Security/cicd-security`.
+2. `onboard_azure.py` tự đặt từng pipeline vào đúng project. Nếu làm bằng tay pipeline `-pr`: vào project `Shop` → New pipeline → Azure Repos Git → chọn project `Security` → `cicd-security` → `/apps/dev-02/security-pr.yml`.
+3. Cấp quyền đọc theo cả hai chiều. `Security Build Service` đọc được `Shop/dev-02`. `Shop Build Service` đọc được `Security/cicd-security` và `Shop/dev-02`.
+4. Đặt branch policy trên `Shop/dev-02`. Việc này cần quyền Project Administrator của `Shop`.
+5. Khoá quyền *Edit build pipeline* trên thư mục `\security` của project `Shop`.
 
-`resolve_app.py` và `prepare-target.sh` so sánh cả **project lẫn tên repo**, nên `Security/dev-01` và `Shop/dev-01` không bị nhầm.
+Project Administrator của `Shop` luôn xoá được branch policy. Cơ chế này bảo vệ trước developer, chứ không bảo vệ được trước admin của project đó. Nếu policy biến mất, compliance audit sẽ báo. Hãy giới hạn số admin và theo dõi Auditing log.
 
-## 11. Kiểm thử end-to-end
+`resolve_app.py` và `prepare-target.sh` so sánh cả tên project lẫn tên repo. Vì vậy hai repo trùng tên ở hai project, ví dụ `Security/dev-01` và `Shop/dev-01`, không bị nhầm với nhau.
 
-1. **PR gate:** dùng `examples/dev-01-smoke/` (README trong đó). Tạo PR vào `main` → *Security gate* fail, nút **Complete** bị khoá.
-2. **Envelope:** push code smoke lên nhánh có trigger → stage **Security - source** fail, stage build **không chạy** (kể cả khi đặt `condition: always()`).
-3. **Image:** với `examples/dev-01-pipeline/azure-pipelines.yml` và `Dockerfile` của smoke test → **Security - image** fail vì base image cũ, stage deploy không chạy.
-4. **Envelope rules:** thêm job `deployment` vào `buildStages` → run không bắt đầu được (`errors/...yml: File not found`).
-5. **Identity:** đổi `appName` thành app khác → `resolve` fail.
-6. **Required template check:** pipeline không extends envelope deploy vào environment được bảo vệ → bị chặn.
-7. **Compliance audit:** đổi `ref` sang `refs/heads/main` trên một nhánh thử rồi chạy audit với `--app` → báo `pipeline-file`.
-8. **Kill switch:** thêm switch `audit` cho app smoke (hạn 1 ngày), merge → chạy lại → gate pass với mục *Kill switches in effect*. Xoá switch.
+## 11. Kiểm tra toàn bộ
+
+Sau khi cài xong, thử lần lượt các trường hợp sau để chắc mọi lớp hoạt động:
+
+1. PR gate: dùng code trong `examples/dev-01-smoke/` (xem README trong đó). Tạo PR vào `main`. Kết quả đúng: *Security gate* fail và nút **Complete** bị khoá.
+2. Envelope: đẩy code mẫu có lỗi lên một nhánh có trigger. Kết quả đúng: stage **Security - source** fail và stage build không chạy, kể cả khi đặt `condition: always()`.
+3. Image: dùng `examples/dev-01-pipeline/azure-pipelines.yml` và `Dockerfile` của code mẫu. Kết quả đúng: **Security - image** fail vì base image cũ, và stage deploy không chạy.
+4. Quy tắc của envelope: thêm job `deployment` vào `buildStages`. Kết quả đúng: pipeline không bắt đầu được (`errors/...yml: File not found`).
+5. Kiểm tra tên app: đổi `appName` thành tên app khác. Kết quả đúng: bước `resolve` fail.
+6. Required template check: cho một pipeline không dùng envelope deploy vào environment đã gắn check. Kết quả đúng: bị chặn.
+7. Compliance audit: trên một nhánh thử, đổi `ref` sang `refs/heads/main`, rồi chạy audit với `--app`. Kết quả đúng: audit báo lỗi `pipeline-file`.
+8. Kill switch: thêm một switch `audit` cho app mẫu, hạn 1 ngày, gộp vào `main` rồi chạy lại. Kết quả đúng: gate pass và hiện mục *Kill switches in effect*. Sau đó xoá switch.
 
 ## 12. Agent
 
-- Mặc định: Microsoft-hosted `ubuntu-latest`.
-- Self-hosted: `python scripts/generate_pipelines.py --set-pool <pool>` chuyển **mọi** job bảo mật sang pool đó. Team app không đổi được pool của job bảo mật. Yêu cầu của agent và khuyến nghị (pool riêng, agent dùng một lần): [self-hosted-agents.md](self-hosted-agents.md).
+- Mặc định các job bảo mật chạy trên máy của Microsoft (`ubuntu-latest`).
+- Nếu dùng máy riêng (self-hosted), chạy `python scripts/generate_pipelines.py --set-pool <pool>`. Lệnh này chuyển mọi job bảo mật sang pool đó. Team app không đổi được pool của job bảo mật. Yêu cầu với máy agent và các khuyến nghị (dùng pool riêng, dùng agent một lần) có trong [self-hosted-agents.md](self-hosted-agents.md).

@@ -1,25 +1,27 @@
-# Image scanning (không cần registry)
+# Scan container image (không cần registry)
 
-Security team **không build image**. Team app build image theo cách của họ trong `buildStages`, lưu nó thành pipeline artifact bằng module `save-image`, và stage `security_image` của envelope scan chính artifact đó.
+Trang này mô tả cách một container image được scan trước khi deploy.
+
+Team Security không build image thay team app. Team app tự build image theo cách của họ, trong các stage build của mình. Sau đó họ lưu image thành một file bằng module `save-image`. Stage `security_image` của envelope scan đúng file đó.
 
 ```
 security_source ──► buildStages của team ─────────────────────► security_image ──► deployStages
-                      docker build (cách nào cũng được)          download artifact
+                      docker build (cách nào cũng được)          tải artifact về
                       modules/steps/save-image.yml               prepare-image-scan.sh (kiểm tra sha256)
-                        docker save → image.tar                  trivy-image  (OS + language packages + secrets)
+                        docker save → image.tar                  trivy-image (gói hệ điều hành, thư viện, secret)
                         image-metadata.json (commit, sha256)     sbom.sh image (CycloneDX)
                         publish artifact "image"                 GATE (tools.trivy-image)
 ```
 
-Deploy stage chỉ chạy khi `security_image` pass, và nên deploy **chính file đã scan** (`docker load` artifact rồi push). Hướng dẫn cho team app: [for-app-teams.md](for-app-teams.md#2-nếu-bạn-build-container-image).
+Stage deploy chỉ chạy khi `security_image` pass. Khi deploy, team nên dùng đúng file image đã được scan: tải artifact về, `docker load`, rồi push lên registry. Hướng dẫn cho team app nằm ở [for-app-teams.md](for-app-teams.md#2-nếu-bạn-build-container-image).
 
 ## Cấu hình trong registry
 
 ```yaml
 defaults:
   image:
-    required: false          # app nào không có image thì stage image chỉ ghi "nothing to scan"
-    tools: [trivy-image]     # scanner cho image (TOOL_TARGET=image)
+    required: false          # app không có image: stage image chỉ ghi "nothing to scan"
+    tools: [trivy-image]     # công cụ scan image
 
 apps:
   - name: dev-01
@@ -27,9 +29,11 @@ apps:
       required: true         # pipeline của dev-01 BẮT BUỘC publish image, nếu không stage image fail
 ```
 
-`image.required` là cách Security team nói "app này chắc chắn chạy bằng container": nếu team quên (hoặc cố ý bỏ) `save-image`/`imageArtifact`, pipeline không deploy được. Với app không có image, để `false`: stage `security_image` vẫn có mặt (để compliance audit thấy) nhưng chỉ in thông báo.
+`image.required: true` nghĩa là team Security biết chắc app này chạy bằng container. Nếu team app quên thêm `save-image` hoặc `imageArtifact`, hoặc cố ý bỏ đi, pipeline sẽ không deploy được.
 
-## Ngưỡng
+Với app không có image, để `false`. Stage `security_image` vẫn xuất hiện trong pipeline, để compliance audit thấy được, nhưng nó chỉ in một thông báo.
+
+## Mức chặn
 
 ```yaml
 # policies/security-gates.yaml
@@ -38,25 +42,30 @@ tools:
     enabled: true
     fail_on: [CRITICAL]
     warn_on: [HIGH]
-    unfixed_is_warning: true   # CVE chưa có bản vá chỉ là warning: team không sửa được bằng cách nâng version
+    unfixed_is_warning: true   # lỗ hổng chưa có bản vá chỉ là cảnh báo
 ```
 
-Secret nằm trong layer của image luôn là `CRITICAL` (chặn). Có thể đổi bộ scanner bằng setting `TRIVY_IMAGE_SCANNERS` (mặc định `vuln,secret`).
+Dòng `unfixed_is_warning: true` có lý do: nếu một lỗ hổng chưa có bản vá, team app không thể sửa bằng cách nâng phiên bản. Chặn trong trường hợp đó chỉ làm team bị kẹt.
 
-## Tính toàn vẹn
+Secret nằm trong image luôn được tính là `CRITICAL` và luôn bị chặn. Muốn đổi những gì Trivy tìm, dùng thiết lập `TRIVY_IMAGE_SCANNERS` (mặc định là `vuln,secret`, tức tìm lỗ hổng và secret).
 
-- `save-image` ghi `tar_sha256`; `prepare-image-scan.sh` tính lại và fail nếu không khớp (artifact bị thay sau khi lưu).
-- `image-metadata.json` ghi commit của run; nếu khác commit mà stage image đang chạy, gate ghi warning.
-- `save-image` là script inline (không checkout thêm repo), nên không làm thay đổi cấu trúc thư mục của job build của team.
+## Bảo đảm scan đúng file
+
+- `save-image` ghi lại mã sha256 của file image (`tar_sha256`). Trước khi scan, `prepare-image-scan.sh` tính lại mã này. Nếu hai mã khác nhau, nghĩa là file đã bị thay sau khi lưu, và bước scan fail.
+- `image-metadata.json` ghi commit của lần chạy. Nếu commit này khác với commit mà stage image đang chạy, gate ghi một cảnh báo.
+- `save-image` là một script viết thẳng trong step, không checkout thêm repo nào. Vì vậy nó không làm thay đổi cấu trúc thư mục trong job build của team.
 
 ## SBOM
 
-`scripts/sbom.sh` sinh CycloneDX bằng image Trivy đã pin:
-- `sbom/source.cdx.json`: dependency manifest của repo (stage source, không chạy ở PR).
-- `sbom/image.cdx.json`: toàn bộ package trong image.
+SBOM là danh sách mọi thành phần có trong code hoặc trong image. Khi một lỗ hổng mới được công bố, bạn tra SBOM để biết app nào bị ảnh hưởng. `scripts/sbom.sh` sinh SBOM theo định dạng CycloneDX bằng Trivy:
 
-SBOM không gate, được publish trong artifact `security-reports-*`. Tắt cho một app bằng setting `SBOM: false`.
+- `sbom/source.cdx.json`: các thư viện mà code khai báo. File này sinh ở stage source, không sinh khi chạy cho PR.
+- `sbom/image.cdx.json`: mọi gói có trong image.
 
-## Pipeline do security sở hữu thì sao?
+SBOM không bao giờ chặn pipeline. Nó được lưu trong artifact `security-reports-*`. Muốn tắt cho một app, đặt thiết lập `SBOM: false`.
 
-`sec-<app>-pr`, `-full`, `-ci` chỉ scan **source**: chúng không biết team build image thế nào. Image chỉ được scan trong pipeline của app (envelope). Nếu cần scan image định kỳ (CVE mới công bố sau khi build), nên scan image trong registry bằng công cụ của registry (ví dụ Defender for Containers) hoặc thêm một pipeline riêng; ngoài phạm vi repo này.
+## Còn các pipeline do team Security sở hữu thì sao?
+
+Các pipeline `sec-<app>-pr`, `-full` và `-ci` chỉ scan code. Chúng không biết team app build image thế nào, nên không scan image. Image chỉ được scan trong pipeline của app, thông qua envelope.
+
+Một image đã build có thể bị phát hiện lỗ hổng mới vài tuần sau đó. Muốn bắt những lỗ hổng này, hãy dùng công cụ scan của container registry (ví dụ Defender for Containers) hoặc tạo một pipeline riêng. Việc đó nằm ngoài phạm vi repo này.

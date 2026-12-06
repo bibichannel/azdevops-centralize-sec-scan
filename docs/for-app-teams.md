@@ -1,19 +1,32 @@
 # Hướng dẫn cho team ứng dụng
 
-Pipeline của bạn vẫn là của bạn: bạn tự viết build, test, deploy, tự chọn agent, có build image hay không cũng được. Điều kiện duy nhất là file `azure-pipelines.yml` phải **extends envelope** của Security team. Envelope tự thêm các stage bảo mật vào trước và sau phần của bạn.
+Trang này dành cho developer trong các team ứng dụng (team app). Nó giải thích bạn cần đổi gì trong pipeline, và cần làm gì khi bước kiểm tra bảo mật báo lỗi. Nếu gặp từ lạ, xem [trang thuật ngữ](glossary.md).
+
+## Điều gì thay đổi với pipeline của bạn
+
+Pipeline vẫn là của bạn. Bạn vẫn tự viết các bước build, test và deploy, tự chọn agent, và tự quyết định có build container image hay không.
+
+Chỉ có một yêu cầu: file `azure-pipelines.yml` phải `extends` một template của team Security, gọi là envelope. Envelope bọc quanh pipeline của bạn và tự thêm hai bước kiểm tra bảo mật:
 
 ```
 security_source ──► buildStages (của bạn) ──► security_image ──► deployStages (của bạn)
 ```
 
-- `security_source` luôn chạy đầu tiên: scan secret, SAST, dependency trên commit của run này rồi gate.
-- Stage build của bạn chỉ chạy khi `security_source` pass, **dù bạn đặt `condition` gì**.
-- `security_image` scan image bạn publish (nếu có), sinh SBOM rồi gate.
-- Stage deploy chỉ chạy khi cả hai stage bảo mật pass.
+Thứ tự chạy như sau:
+
+1. `security_source` luôn chạy đầu tiên. Nó scan code của commit đang chạy để tìm mật khẩu bị lộ, lỗi trong code và thư viện có lỗ hổng.
+2. Các stage build của bạn chỉ chạy khi `security_source` pass. Điều này luôn đúng, kể cả khi bạn đặt `condition` khác.
+3. `security_image` scan container image mà bạn build ra (nếu có).
+4. Các stage deploy của bạn chỉ chạy khi cả hai bước kiểm tra đều pass.
 
 ## 1. Bắt đầu
 
-Security team gửi bạn file starter `apps/<app>/app-pipeline.yml` (sinh từ registry). Copy nó vào **root** repo của bạn với tên `azure-pipelines.yml`, rồi thay phần ví dụ. Mẫu đầy đủ: [examples/dev-01-pipeline/azure-pipelines.yml](../examples/dev-01-pipeline/azure-pipelines.yml).
+Team Security sẽ gửi bạn một file mẫu tên `apps/<app>/app-pipeline.yml`. Bạn làm như sau:
+
+1. Copy file đó vào thư mục gốc repo của bạn, đổi tên thành `azure-pipelines.yml`.
+2. Thay phần build và deploy mẫu bằng các bước thật của bạn.
+
+Một ví dụ đầy đủ có trong [examples/dev-01-pipeline/azure-pipelines.yml](../examples/dev-01-pipeline/azure-pipelines.yml). File trông như sau:
 
 ```yaml
 trigger:
@@ -22,15 +35,15 @@ trigger:
 
 resources:
   repositories:
-    - repository: security            # GIỮ NGUYÊN alias này
+    - repository: security            # GIỮ NGUYÊN tên này
       type: git
       name: <project-security>/cicd-security
-      ref: refs/tags/v2               # release do Security team công bố
+      ref: refs/tags/v2               # phiên bản envelope do team Security công bố
 
 extends:
   template: templates/envelope.yml@security
   parameters:
-    appName: dev-01                   # tên của bạn trong registry của Security team
+    appName: dev-01                   # tên app của bạn trong danh sách của team Security
 
     buildStages:
       - stage: build
@@ -41,7 +54,7 @@ extends:
 
     deployStages:
       - stage: deploy_dev
-        dependsOn: []                 # (stage bảo mật luôn được thêm tự động)
+        dependsOn: []                 # stage bảo mật luôn được thêm tự động
         jobs:
           - deployment: deploy
             environment: dev-01-dev
@@ -52,11 +65,19 @@ extends:
                     - script: ./deploy.sh
 ```
 
-Phần **không được đổi**: `extends.template`, alias `security` và repo nó trỏ tới, `appName`. Mọi thay đổi file này cần Security team duyệt (branch policy), và compliance audit hằng ngày sẽ báo nếu có sai lệch.
+Có ba chỗ bạn không được đổi:
+
+- `extends.template`: dòng chỉ ra template của team Security.
+- Khối `repository: security` và repo mà nó trỏ tới.
+- `appName`: tên app của bạn.
+
+Mọi thay đổi trên file này đều cần team Security duyệt trong pull request. Ngoài ra, mỗi ngày có một bước kiểm tra tự động (compliance audit). Nếu file bị sửa sai, bước này sẽ báo cho team Security.
 
 ## 2. Nếu bạn build container image
 
-Ở cuối job build image, thêm module `save-image` rồi khai báo `imageArtifact`:
+Nếu app của bạn chạy bằng container, bạn cần làm thêm hai việc trong pipeline.
+
+Việc thứ nhất: ở cuối job build image, thêm module `save-image`. Việc thứ hai: khai báo `imageArtifact`, tức tên của file image sẽ được lưu lại.
 
 ```yaml
     buildStages:
@@ -68,16 +89,22 @@ Phần **không được đổi**: `extends.template`, alias `security` và repo
               - template: /modules/steps/save-image.yml@security
                 parameters:
                   imageRef: dev-01:$(Build.BuildId)
-                  # artifactName: image          (mặc định)
+                  # artifactName: image          (giá trị mặc định)
 
     imageArtifact: image
 ```
 
-**Dấu `/` ở đầu đường dẫn là bắt buộc.** Stage của bạn được expand bên trong `templates/envelope.yml`, nên đường dẫn tương đối sẽ bị tính từ thư mục `templates/` (lỗi *File /templates/modules/steps/save-image.yml not found*). Quy tắc này áp dụng cho mọi template của cicd-security mà bạn dùng bên trong `buildStages` / `deployStages`.
+Chú ý dấu `/` ở đầu đường dẫn `/modules/steps/save-image.yml`. Bắt buộc phải có dấu này. Lý do là stage của bạn được đặt bên trong file `templates/envelope.yml`. Nếu thiếu dấu `/`, Azure sẽ tìm file trong thư mục `templates/` và báo lỗi *File /templates/modules/steps/save-image.yml not found*. Quy tắc này áp dụng cho mọi template của cicd-security mà bạn dùng bên trong `buildStages` hoặc `deployStages`.
 
-`save-image` chạy `docker save` thành `image.tar` kèm `image-metadata.json` (commit, sha256) và publish thành pipeline artifact. Stage `security_image` tải artifact đó về, kiểm tra sha256, scan bằng Trivy, sinh SBOM, rồi gate. Không cần registry.
+Module `save-image` làm những việc sau:
 
-Khi deploy, **dùng lại chính file đã được scan**:
+1. Lưu image thành một file `image.tar` bằng lệnh `docker save`.
+2. Ghi thêm file `image-metadata.json`, chứa commit và mã sha256 của file image. Mã sha256 giống như dấu vân tay của file. Chỉ cần file thay đổi một byte, mã này sẽ khác.
+3. Publish hai file trên thành pipeline artifact, tức là file được lưu lại để các stage sau tải về.
+
+Sau đó stage `security_image` tải artifact về, kiểm tra mã sha256, scan bằng Trivy, sinh SBOM rồi chạy gate. Bạn không cần container registry cho bước này.
+
+Khi deploy, hãy dùng lại đúng file image đã được scan, đừng build lại:
 
 ```yaml
                   steps:
@@ -89,39 +116,52 @@ Khi deploy, **dùng lại chính file đã được scan**:
                         docker push myregistry.azurecr.io/dev-01:$(Build.BuildId)
 ```
 
-Nếu Security team đặt `image.required: true` cho app của bạn mà pipeline không publish image, stage `security_image` sẽ fail.
+Team Security có thể đánh dấu app của bạn là bắt buộc có image (`image.required: true`). Khi đó, nếu pipeline không publish image, stage `security_image` sẽ fail.
 
 ## 3. Quy tắc cho stage của bạn
 
-| Quy tắc | Vì sao | Nếu vi phạm |
+Envelope đặt một số quy tắc cho các stage bạn viết. Nếu vi phạm, pipeline sẽ không chạy hoặc chạy sai thứ tự.
+
+| Quy tắc | Lý do | Nếu vi phạm |
 |---|---|---|
-| Không đặt tên stage `security_source` / `security_image` | Tên dành riêng | Run không bắt đầu, lỗi `errors/stage-names-...-are-reserved.yml: File not found` |
-| Job `deployment:` phải nằm trong `deployStages` | Deploy phải chờ scan image | Run không bắt đầu, lỗi `errors/deployment-jobs-must-be-in-deployStages-not-buildStages.yml` |
-| Template của cicd-security dùng bên trong stage phải có đường dẫn tuyệt đối: `/modules/...@security` | Stage được expand trong `templates/envelope.yml` | `File /templates/modules/... not found` |
-| `dependsOn` phải là **danh sách** (`dependsOn: [build]`) | Envelope ghép thêm `security_source` vào danh sách | Lỗi compile |
-| Stage không có `dependsOn` chỉ phụ thuộc vào stage bảo mật | Không còn mặc định "phụ thuộc stage ngay trước" | Các stage chạy song song. Muốn chạy nối tiếp thì ghi `dependsOn` rõ ràng |
+| Không đặt tên stage là `security_source` hoặc `security_image` | Hai tên này dành cho stage bảo mật | Pipeline không bắt đầu, báo lỗi `errors/stage-names-...-are-reserved.yml: File not found` |
+| Job deploy (`deployment:`) phải nằm trong `deployStages` | Deploy phải chờ image được scan xong | Pipeline không bắt đầu, báo lỗi `errors/deployment-jobs-must-be-in-deployStages-not-buildStages.yml` |
+| Template của cicd-security dùng trong stage phải có `/` ở đầu đường dẫn, ví dụ `/modules/...@security` | Stage của bạn nằm bên trong `templates/envelope.yml` | Báo lỗi `File /templates/modules/... not found` |
+| `dependsOn` phải viết dạng danh sách, ví dụ `dependsOn: [build]` | Envelope cần thêm stage bảo mật vào danh sách này | Lỗi khi dựng pipeline |
+| Nếu stage cần chạy sau một stage khác, phải ghi `dependsOn` rõ ràng | Khi có envelope, stage không có `dependsOn` chỉ chờ stage bảo mật, không chờ stage đứng trước nó | Các stage chạy song song thay vì lần lượt |
 
-`condition` của bạn vẫn hoạt động, nhưng luôn được bọc thêm điều kiện stage bảo mật phải `succeeded`. Ví dụ `condition: always()` trên stage build vẫn **không** chạy nếu `security_source` fail.
+`condition` của bạn vẫn hoạt động. Nhưng envelope luôn thêm một điều kiện nữa: stage bảo mật phía trước phải pass. Ví dụ, dù bạn đặt `condition: always()` cho stage build, stage đó vẫn không chạy nếu `security_source` fail.
 
-## 4. Khi gate fail
+## 4. Khi gate báo lỗi
 
-1. Mở run → stage **Security - source** (hoặc **Security - image**) → tab **Summary** (hoặc **Extensions**) có bảng *Security gate*: tool nào, lỗi gì, ở file/dòng nào.
-2. Lỗi cũng hiện thành annotation trên file trong tab **Code**/PR (nếu là PR).
-3. Artifact `security-reports-security_source-<n>` có report gốc, `gate-result.json` (fingerprint), `metrics.json` và SBOM.
+Khi gate fail, bạn tìm nguyên nhân theo các bước sau:
+
+1. Mở lần chạy bị lỗi, chọn stage **Security - source** (hoặc **Security - image**), rồi mở tab **Summary** (hoặc **Extensions**). Bảng *Security gate* cho biết công cụ nào báo lỗi, lỗi gì, ở file nào, dòng nào.
+2. Nếu đây là pull request, lỗi cũng hiện ngay trên file trong tab **Code** của PR.
+3. Nếu cần chi tiết hơn, tải artifact `security-reports-security_source-<n>`. Trong đó có report gốc của từng công cụ, file `gate-result.json` (chứa fingerprint của từng lỗi), `metrics.json` và SBOM.
 4. Sửa lỗi rồi push lại.
 
-Nếu là false positive hoặc rủi ro được chấp nhận: gửi Security team **fingerprint** (với secret) hoặc **rule id + path** (với SAST), lý do và hạn mong muốn. Họ thêm exception có hạn (tối đa 90 ngày) vào `policies/exceptions/<app>.yaml`. File ignore trong repo của bạn (`.gitleaksignore`, `.semgrepignore`, `.trivyignore`, …) và comment `nosemgrep` / `gitleaks:allow` **không có tác dụng**.
+Có trường hợp lỗi là báo sai, hoặc là rủi ro mà công ty chấp nhận. Khi đó bạn xin exception từ team Security. Gửi họ các thông tin sau:
 
-Cần gấp vì scanner có vấn đề (false positive hàng loạt sau khi nâng version, image của scanner hỏng)? Security team có **kill switch** có hạn. Xem [security-gates.md](security-gates.md#kill-switch).
+- Với lỗi secret: fingerprint của lỗi (lấy trong `gate-result.json`).
+- Với lỗi code (SAST): rule id và đường dẫn file.
+- Lý do bạn cho rằng đây không phải lỗi thật, hoặc vì sao chấp nhận được.
+- Bạn cần exception tới ngày nào.
+
+Team Security sẽ thêm exception vào `policies/exceptions/<app>.yaml`. Exception có hạn tối đa 90 ngày.
+
+Lưu ý: bạn không tự tắt lỗi được từ repo của mình. Các file ignore như `.gitleaksignore`, `.semgrepignore`, `.trivyignore` và các comment như `nosemgrep` hay `gitleaks:allow` đều bị bỏ qua.
+
+Nếu công cụ scan gặp sự cố, ví dụ báo sai hàng loạt sau khi nâng phiên bản, team Security có thể bật kill switch để tạm nới gate. Xem [security-gates.md](security-gates.md#5-kill-switch).
 
 ## 5. Những thứ bạn không cần (và không thể) cấu hình
 
-- Tool nào chạy, ruleset Semgrep, ngưỡng fail/warn, chế độ audit/enforce: do Security team đặt trong registry và policy, áp dụng từ run tiếp theo mà không cần sửa repo của bạn.
-- Agent của job bảo mật: luôn là `ubuntu-latest` do envelope chọn (để kết quả scan không phụ thuộc agent của team).
-- Biến pipeline của bạn không ảnh hưởng tới job bảo mật: các biến quan trọng được đặt ở mức job (ghi đè biến cấp pipeline), còn settings của scanner được nạp lại từ registry ngay trước khi scan.
+- Công cụ scan nào chạy, bộ luật của Semgrep, mức lỗi nào thì chặn, chế độ audit hay enforce: team Security đặt những thứ này trong registry và policy. Thay đổi có hiệu lực ngay lần chạy sau, bạn không cần sửa repo.
+- Agent chạy job bảo mật: envelope luôn chọn `ubuntu-latest`. Nhờ vậy kết quả scan không phụ thuộc vào máy mà team bạn dùng.
+- Biến pipeline của bạn không ảnh hưởng tới job bảo mật. Các biến quan trọng được đặt lại ở cấp job, và thiết lập của công cụ scan được nạp lại từ registry ngay trước khi scan.
 
-## 6. Merge vẫn có PR gate riêng
+## 6. Pull request còn có một bước kiểm tra riêng
 
-Ngoài pipeline của bạn, PR vào default branch còn chạy `sec-<app>-pr` (Build Validation, Required) do Security team sở hữu. Nó dùng cùng module scan, nhưng YAML nằm trong repo của Security nên không phụ thuộc vào file pipeline của bạn. Bạn sẽ thấy nó trong danh sách policy của PR với tên *Security gate*.
+Ngoài pipeline của bạn, mỗi pull request vào nhánh chính còn chạy thêm pipeline `sec-<app>-pr`. Pipeline này do team Security sở hữu và được đặt làm Build Validation bắt buộc. Nó dùng cùng logic scan với envelope. Khác biệt là file YAML của nó nằm trong repo của team Security, nên nó vẫn đáng tin kể cả khi file pipeline của bạn bị sửa. Trong danh sách kiểm tra của PR, nó có tên *Security gate*.
 
-Nếu muốn, bạn có thể đặt pipeline của mình làm Build Validation thứ hai cho PR. Envelope tự nhận biết run do PR kích hoạt và scan merge commit của PR.
+Nếu muốn, bạn có thể đặt pipeline của mình làm Build Validation thứ hai cho PR. Envelope tự nhận ra lần chạy nào do PR kích hoạt, và khi đó nó scan đúng code sẽ có sau khi gộp PR.
