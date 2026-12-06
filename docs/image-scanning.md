@@ -1,25 +1,27 @@
-# Image scanning (no registry needed)
+# Container image scanning (no registry needed)
 
-The Security team **does not build images**. The app team builds its image its own way in `buildStages`, saves it as a pipeline artifact with the `save-image` module, and the envelope's `security_image` stage scans that exact artifact.
+This page describes how a container image is scanned before it is deployed.
+
+The Security team does not build images for app teams. Each app team builds its image its own way, in its own build stages. Then they save the image to a file with the `save-image` module. The envelope's `security_image` stage scans exactly that file.
 
 ```
 security_source ──► team buildStages ─────────────────────────► security_image ──► deployStages
-                      docker build (any way you like)            download artifact
-                      modules/steps/save-image.yml               prepare-image-scan.sh (verify sha256)
-                        docker save → image.tar                  trivy-image  (OS + language packages + secrets)
+                      docker build (any way you like)            download the artifact
+                      modules/steps/save-image.yml               prepare-image-scan.sh (sha256 check)
+                        docker save → image.tar                  trivy-image (OS packages, libraries, secrets)
                         image-metadata.json (commit, sha256)     sbom.sh image (CycloneDX)
                         publish artifact "image"                 GATE (tools.trivy-image)
 ```
 
-The deploy stage runs only when `security_image` passes, and should deploy **the exact file that was scanned** (`docker load` the artifact, then push). Guide for app teams: [for-app-teams.md](for-app-teams.md#2-if-you-build-a-container-image).
+The deploy stages only run when `security_image` passes. When deploying, the team should use the exact image file that was scanned: download the artifact, `docker load`, then push to the registry. The guide for app teams is in [for-app-teams.md](for-app-teams.md#2-if-you-build-a-container-image).
 
-## Registry configuration
+## Registry settings
 
 ```yaml
 defaults:
   image:
-    required: false          # apps without an image: the image stage just logs "nothing to scan"
-    tools: [trivy-image]     # image scanners (TOOL_TARGET=image)
+    required: false          # app without an image: the image stage only prints "nothing to scan"
+    tools: [trivy-image]     # image scanner
 
 apps:
   - name: dev-01
@@ -27,9 +29,11 @@ apps:
       required: true         # dev-01's pipeline MUST publish an image, otherwise the image stage fails
 ```
 
-`image.required` is how the Security team says "this app definitely runs as a container": if the team forgets (or deliberately drops) `save-image`/`imageArtifact`, the pipeline cannot deploy. For apps without an image, leave it `false`: the `security_image` stage is still present (so the compliance audit sees it) but only prints a message.
+`image.required: true` means the Security team knows this app runs in a container. If the app team forgets to add `save-image` or `imageArtifact`, or leaves them out on purpose, the pipeline cannot deploy.
 
-## Thresholds
+For an app without an image, leave it `false`. The `security_image` stage still appears in the pipeline, so the compliance audit can see it, but it only prints a message.
+
+## Blocking levels
 
 ```yaml
 # policies/security-gates.yaml
@@ -38,25 +42,30 @@ tools:
     enabled: true
     fail_on: [CRITICAL]
     warn_on: [HIGH]
-    unfixed_is_warning: true   # CVEs without a fix are only warnings: the team cannot fix them by upgrading
+    unfixed_is_warning: true   # a vulnerability without a fix is only a warning
 ```
 
-Secrets in image layers are always `CRITICAL` (blocking). The scanner set can be changed with the `TRIVY_IMAGE_SCANNERS` setting (default `vuln,secret`).
+`unfixed_is_warning: true` is there for a reason: if a vulnerability has no fix yet, the app team cannot fix it by upgrading. Blocking in that case would only leave the team stuck.
 
-## Integrity
+A secret inside the image always counts as `CRITICAL` and always blocks. To change what Trivy looks for, use the `TRIVY_IMAGE_SCANNERS` setting (the default is `vuln,secret`, meaning vulnerabilities and secrets).
 
-- `save-image` records `tar_sha256`; `prepare-image-scan.sh` recomputes it and fails on a mismatch (the artifact was replaced after it was saved).
-- `image-metadata.json` records the run's commit; if it differs from the commit the image stage is running on, the gate logs a warning.
-- `save-image` is an inline script (no extra repo checkout), so it does not change the directory layout of the team's build job.
+## Making sure the right file is scanned
+
+- `save-image` records the sha256 hash of the image file (`tar_sha256`). Before scanning, `prepare-image-scan.sh` computes it again. If the two hashes differ, the file was swapped after it was saved, and the scan fails.
+- `image-metadata.json` records the commit of the run. If it differs from the commit the image stage is running for, the gate writes a warning.
+- `save-image` is a script written directly in the step and does not check out any extra repository. So it does not change the folder layout of the team's build job.
 
 ## SBOM
 
-`scripts/sbom.sh` generates CycloneDX with the pinned Trivy image:
-- `sbom/source.cdx.json`: the repo's dependency manifests (source stage, not run for PRs).
+An SBOM is a list of every component in the code or the image. When a new vulnerability is announced, you look it up to find which apps are affected. `scripts/sbom.sh` produces the SBOM in CycloneDX format with Trivy:
+
+- `sbom/source.cdx.json`: the libraries the code declares. It is produced in the source stage, but not for PR runs.
 - `sbom/image.cdx.json`: every package in the image.
 
-The SBOM is not gated; it is published in the `security-reports-*` artifact. Turn it off for an app with the setting `SBOM: false`.
+The SBOM never blocks the pipeline. It is saved in the `security-reports-*` artifact. To turn it off for an app, set `SBOM: false`.
 
-## What about the security-owned pipelines?
+## What about the Security-owned pipelines?
 
-`sec-<app>-pr`, `-full` and `-ci` scan only **source**: they do not know how the team builds its image. Images are scanned only in the app's pipeline (the envelope). If you need periodic image scans (CVEs published after the build), scan the images in the registry with the registry's own tooling (e.g. Defender for Containers) or add a separate pipeline; that is outside the scope of this repo.
+The `sec-<app>-pr`, `-full` and `-ci` pipelines only scan the code. They do not know how the app team builds its image, so they do not scan images. Images are only scanned in the app's own pipeline, through the envelope.
+
+An image that was already built can turn out to have a new vulnerability weeks later. To catch those, use your container registry's scanning (for example Defender for Containers) or a separate pipeline. That is outside the scope of this repository.

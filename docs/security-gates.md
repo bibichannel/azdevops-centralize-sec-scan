@@ -1,27 +1,29 @@
-# Security gate: policies, exceptions, kill switches and bypass prevention
+# Security gate: when it blocks, exceptions, kill switches and bypass protection
 
-## 1. Common severity scale
+The gate is the last step of every security stage. It reads the results of every scanner and decides whether the pipeline may continue or must stop. This page explains what the gate decides on, how to ask for a finding to be ignored, how to loosen the gate during an incident, and how the project defends against tricks to skip the scan.
 
-The gate maps every finding onto a single scale `CRITICAL > HIGH > MEDIUM > LOW > INFO > UNKNOWN`:
+## 1. One shared severity scale
 
-| Tool | Native severity | Mapped to |
+Each scanner rates severity in its own way. To compare them, the gate maps everything onto one scale, from high to low: `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`, `UNKNOWN`.
+
+| Scanner | The scanner's own levels | The gate maps them to |
 |---|---|---|
-| Gitleaks | (none) | Every secret → `CRITICAL` |
-| Semgrep | `ERROR` / `WARNING` / `INFO` | `HIGH` / `MEDIUM` / `LOW` (kept as is if the rule already uses `CRITICAL/HIGH/MEDIUM/LOW`) |
-| Trivy | `CRITICAL` / `HIGH` / `MEDIUM` / `LOW` / `UNKNOWN` | Kept as is |
+| Gitleaks | No levels | Every secret is `CRITICAL` |
+| Semgrep | `ERROR`, `WARNING`, `INFO` | `HIGH`, `MEDIUM`, `LOW`. If the rule already says `CRITICAL`/`HIGH`/`MEDIUM`/`LOW`, that is kept |
+| Trivy | `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `UNKNOWN` | Kept as is |
 
-SARIF tools (e.g. Checkov) use `security-severity` (a CVSS score): ≥9 is CRITICAL, ≥7 is HIGH, ≥4 is MEDIUM, >0 is LOW. Without that score, `level` is used: `error` is HIGH, `warning` is MEDIUM, `note` is LOW.
+Scanners that report in the SARIF format (for example Checkov) can include a CVSS score in the `security-severity` field. The gate maps it like this: 9 and above is CRITICAL, 7 and above is HIGH, 4 and above is MEDIUM, above 0 is LOW. Without a score, the gate uses the `level` field: `error` is HIGH, `warning` is MEDIUM, `note` is LOW.
 
-**Every running tool must have an entry** in `policies/security-gates.yaml`, otherwise the gate fails closed. Thresholds can be overridden per app in `policies/repos/<app>.yaml`. Policies, exceptions and switches are all read from `main` of cicd-security on every run.
+Every scanner that runs must have an entry in `policies/security-gates.yaml`. If one is missing, the gate fails to be safe. Each entry has these fields:
 
-Each tool in `policies/security-gates.yaml` has:
+- `fail_on`: the levels that block the pipeline. For a PR, they block the merge.
+- `warn_on`: the levels that only show as warnings and do not block.
+- Levels in neither list are only written to the report.
+- Trivy also has `unfixed_is_warning: true`. A vulnerability with no fix is only a warning, because a developer cannot fix it by upgrading the library.
 
-- `fail_on`: the levels that block the pipeline (and block the merge for a PR).
-- `warn_on`: the levels shown as warnings, not blocking.
-- All other levels appear only in the reports/artifacts.
-- Trivy additionally has `unfixed_is_warning: true`: CVEs without a fix are only warnings, because developers cannot fix them by upgrading.
+Blocking levels can be set per app in `policies/repos/<app>.yaml`. Policies, exceptions and kill switches are all read from the `main` branch of cicd-security on every run, so changes take effect on the next run.
 
-## 2. Enforce / audit
+## 2. Two modes: enforce and audit
 
 ```yaml
 enforcement:
@@ -30,28 +32,32 @@ enforcement:
   full: enforce
 ```
 
-During the initial rollout you can set `pr: audit` for 1–2 weeks. During that time developers still see the issues but are not blocked. Then switch to `enforce`.
+In `enforce` mode, findings fail the pipeline. In `audit` mode, they only show as warnings. When an app first starts using the gate, you can set `pr: audit` for 1 to 2 weeks. During that time developers still see the findings and can fix them gradually, but they are not blocked yet. Then switch to `enforce`.
 
-Note: scanner errors (missing report, tool crash) **always** fail the gate, even in audit mode.
+Note: if a scanner itself breaks (a missing report, a crashed scanner), the gate always fails, even in audit mode.
 
-## 3. Scan scope per mode
+## 3. What each mode scans
 
-| Mode | Secrets (Gitleaks) | SAST (Semgrep) | Dependencies (Trivy) |
+Pipelines run in three modes. `pr` runs for a pull request. `ci` runs when someone pushes to a branch. `full` runs on a schedule, once a week. Each mode scans a different range:
+
+| Mode | Secrets (Gitleaks) | Code bugs (Semgrep) | Libraries (Trivy) |
 |---|---|---|---|
-| `pr` | The commits in `merge-base(main)..merge-commit` (`SCAN_HISTORY_RANGE`) | Only **new** issues compared to `main` (`--baseline-commit`) | All current manifests |
-| `ci` on `dev` | The commits on `dev` not yet in `main` | Only new issues compared to `main` | Everything |
-| `ci` on `main` | The commits just merged (`<sha>~1..<sha>`) | All code | Everything |
-| `full` | The whole git history | All code | Everything |
+| `pr` | Only the new commits in the PR, from where it branched off `main` to the test-merge commit | Only findings that are new compared to `main` | Every current file that declares libraries |
+| `ci` on the `dev` branch | Commits on `dev` that are not in `main` yet | Only findings new compared to `main` | Everything |
+| `ci` on the `main` branch | The commits that were just merged | All the code | Everything |
+| `full` | The whole git history | All the code | Everything |
 
-Diff-aware mode can be turned off with the app setting `DIFF_AWARE: false` in `apps/registry.yaml`. PRs are then blocked by every existing SAST issue, including old ones.
+"Only new findings" means a finding that already exists on `main` does not block a PR. That way a developer is not blocked by problems someone else left behind. To turn this off for an app, set `DIFF_AWARE: false` in the app's settings in `apps/registry.yaml`. Then every SAST finding in the code blocks the PR, old ones included.
 
-Trivy has no diff-aware mode: if `main` has a CRITICAL CVE, every PR is blocked until that CVE is fixed or excepted. This is intentional.
+Trivy always checks every library. If `main` uses a library with a CRITICAL vulnerability, every PR is blocked until the library is upgraded or gets an exception. This is on purpose: a vulnerable library needs attention right away, whoever added it.
 
 ## 4. Requesting an exception
 
-1. The developer opens the failed run → artifact `security-reports-N` → `gate-result.json`, and finds the finding to except (fields `fingerprints`, `rule_id`).
-2. The developer creates a ticket describing the reason (false positive, accepted risk, fix plan).
-3. The Security team opens a PR in cicd-security: an exception for a single app goes in `policies/exceptions/<app>.yaml` (automatically limited to that app), a shared exception goes in `policies/exceptions.yaml`:
+An exception lets one specific finding be ignored. Use it for a false positive, or for a risk that has been accepted. The process:
+
+1. The developer opens the failed run, downloads the `security-reports-N` artifact and opens `gate-result.json`. They find the finding and note its `fingerprints` or `rule_id` field.
+2. The developer opens a ticket explaining why: a false positive, an accepted risk, or a plan to fix it.
+3. The Security team opens a PR on cicd-security. An exception for one app goes in `policies/exceptions/<app>.yaml` and only applies to that app. An exception shared by several apps goes in `policies/exceptions.yaml`. For example:
 
 ```yaml
 exceptions:
@@ -65,34 +71,42 @@ exceptions:
     expires: 2027-01-31
 ```
 
-4. The `selftest` pipeline validates the exception:
+4. The `selftest` pipeline checks the exception before it can be merged:
    - All required fields are present.
-   - The validity is ≤ `max_validity_days` (default 90 days).
-   - Gitleaks exceptions must use `fingerprint`.
-5. After merging into `main`, re-run the developer's PR (click **Re-queue** on the policy) or the app pipeline. The exception takes effect immediately, even for apps that pin the envelope by tag (the configuration is always read from `main`, see [releasing.md](releasing.md)). The finding appears under *Suppressed by approved exception*.
-6. When it expires, the exception automatically stops applying and is listed under *Expired exceptions* in the summary.
+   - It does not last longer than `max_validity_days` (90 days by default).
+   - A Gitleaks exception must use a `fingerprint`.
+5. After the merge into `main`, re-run the PR check (click **Re-queue**) or the app's pipeline. The exception takes effect right away, even for apps on an older envelope tag, because settings are always read from `main` (see [releasing.md](releasing.md)). The finding then shows under *Suppressed by approved exception*.
+6. When it expires, the exception stops applying by itself and is listed under *Expired exceptions* in the summary.
 
-Match conditions: `tool` is required. Optional: `id` (rule/CVE), `fingerprint`, `path` (glob), `package`, `repos`. All declared conditions must match at the same time.
+How an exception matches a finding: `tool` is required. The other fields are optional: `id` (a rule id or a CVE id), `fingerprint`, `path` (a file path, wildcards allowed), `package`, `repos`. Every field you declare must match for the exception to apply.
 
-Gitleaks fingerprints come in 2 forms:
+Gitleaks fingerprints come in two forms:
 
 - `commit:file:rule:line`
 - `file:rule:line`
 
-Use the second form if the team uses squash merges, because squash merges change the commit SHA.
+Use the second form if the team merges PRs with squash. A squash merge creates a new commit, so the commit in the first form no longer matches.
 
-**For a real secret:** an exception is NOT the fix. **Rotate/revoke the secret immediately**, remove it from the code, and rewrite history if needed. Exceptions are only for false positives (fake tokens in tests, etc.).
+For a real secret, an exception is not the answer. Revoke or rotate the secret right away, remove it from the code, and if needed remove it from the git history. Exceptions are only for false positives, such as a fake token in a test file.
 
 ## 5. Kill switch
 
-Exceptions are for **individual findings**. Kill switches are for **incidents**: a freshly upgraded scanner reports mass false positives, a scanner image is broken, a rule blocks a whole app while a hotfix is needed. Switches live in `policies/switches.yaml`, have an approver and an expiry of at most **30 days**, and take effect on the next run after merging into `main`.
+An exception is for one specific finding. A kill switch is for an incident that affects many apps. For example:
+
+- A scanner was just upgraded and reports false positives everywhere.
+- A scanner's image is broken and will not run.
+- One rule blocks a whole app just when an urgent fix has to go to production.
+
+Kill switches are declared in `policies/switches.yaml`. Each switch needs an approver and lasts 30 days at most. It takes effect on the next run after the merge into `main`.
+
+There are two actions. `audit` turns findings into warnings. `off` ignores the findings or does not run the scanner:
 
 | Scope | `action: audit` | `action: off` |
 |---|---|---|
-| `tool` + `rule` | That rule's findings do not block (become warnings) | That rule's findings are ignored (suppressed) |
-| `tool` | The tool's findings do not block | The tool **does not run** (use when the scanner image is broken) |
-| `app` | The whole app runs in audit mode | *(not allowed, a tool must be named)* |
-| `app` + `tool` (+ `rule`) | As above, but for one app only | As above, but for one app only |
+| One rule of one scanner (`tool` + `rule`) | That rule's findings are only warnings | That rule's findings are ignored |
+| One scanner (`tool`) | That scanner's findings are only warnings | The scanner does not run. Use this when its image is broken |
+| One app (`app`) | The whole app runs in audit mode | Not allowed. You must name a scanner |
+| One app and one scanner (`app` + `tool`, optionally `rule`) | As above, but for one app only | As above, but for one app only |
 
 ```yaml
 switches:
@@ -104,39 +118,51 @@ switches:
     expires: 2026-12-20
 ```
 
-- Switches **cannot turn off fail-closed**: a scanner error still fails the gate. If a scanner image is broken, use `action: off` for that tool.
-- Every active switch appears in the gate summary (*Kill switches in effect*), in `metrics.json` and in the compliance audit. Expired switches stop applying automatically; the audit reminds you to delete them.
-- `selftest` rejects switches without an approver, longer than 30 days, for unknown tools/apps, or `off` for a whole app.
+Things to remember:
 
-## 6. Bypass prevention
+- A switch cannot turn off "fail when in doubt". If a scanner breaks, the gate still fails. When a scanner's image is broken, use `action: off` for that scanner so it no longer runs.
+- Every active switch shows in the gate summary (*Kill switches in effect*), in `metrics.json` and in the compliance audit. An expired switch stops working by itself, and the audit reminds you to remove it from the file.
+- `selftest` rejects a switch without an approver, one that lasts more than 30 days, one that names a scanner or app that does not exist, or `off` for a whole app.
 
-| Possible bypass attempt | How it is handled |
+## 6. Bypass protection
+
+The table below lists the ways someone might try to dodge the scan, and how the project stops each one.
+
+| Bypass attempt | How the project stops it |
 |---|---|
-| Adding `.gitleaksignore`, `.semgrepignore`, `.trivyignore` to the app repo | `prepare-target.sh` deletes the files declared in `TOOL_SUPPRESSION_FILES` of each enabled tool in a local commit (never pushed) before scanning, logs a warning, and lists them in the summary |
-| `gitleaks:allow` / `# nosemgrep` comments | Ignored (`--ignore-gitleaks-allow`, `--disable-nosem`). Can be re-enabled with the setting `ALLOW_INLINE_SUPPRESSIONS: true` |
-| Adding a custom `.gitleaks.toml` / `trivy.yaml` / `.checkov.yaml` to the app repo | The pipeline always passes `--config` pointing to `tools/<tool>/` in cicd-security, and these files are also in `TOOL_SUPPRESSION_FILES` |
-| Deleting manifest files so Trivy "sees nothing" | Fails if no manifest or lock file is found (`TRIVY_REQUIRE_MANIFEST: true`) |
-| Making a scanner crash or time out | The gate fails closed (`<tool>.status` ≠ 0 or a missing report) |
-| Removing the security stages from the app pipeline | The envelope always adds them; a pipeline that does not extend the envelope cannot pass the Required template check, and the compliance audit reports an error |
-| `condition: always()` or `dependsOn: []` on a build/deploy stage | The envelope adds `security_source` (and `security_image` for deploy) to `dependsOn` and wraps `condition` with `succeeded(...)` |
-| Putting a `deployment` job in `buildStages` to deploy before the image scan | The envelope stops the run at compile time; a deployment hidden in a job template is detected by the compliance audit in the expanded YAML |
-| Passing another app's `appName` (one in audit mode) | `resolve_app.py` checks the URL of the running repo against the registry and fails on a mismatch |
-| Setting pipeline variables `ALLOW_INLINE_SUPPRESSIONS=true`, `TRIVY_CACHE_DIR=<fake DB>`, `SEMGREP_RULESETS=...` | Every setting the scanners read is reloaded from the registry (`CICD_SETTINGS_FILE`) right before scanning, overwriting injected values |
-| Setting `BASH_ENV`, `LD_PRELOAD`, `PYTHONPATH`, `DOCKER_HOST`, `PIP_INDEX_URL`, `PATH` | The module's job-level variables override them with empty values; `pip install --isolated` ignores `PIP_*`; `common.sh` drops `PATH` entries pointing into the app checkout |
-| Pointing the `security` alias to a fake repo containing `templates/envelope.yml` | The Required template check verifies repo + ref + path; the compliance audit checks the resource's repo name |
-| Pinning an old envelope or `refs/heads/<branch>` | Compliance audit (`allowed_envelope_refs`) and the Required template check (ref) |
-| Changing the pipeline's YAML path in the UI to another file | Compliance audit: the latest run has no security stages; lock down the *Edit build pipeline* permission |
-| Editing `azure-pipelines.yml` | Required reviewer (Security) on that path; the audit lists every commit that changes the file |
-| Deploying an image different from the scanned one | `save-image` records the sha256; deploying the scanned artifact itself (`docker load`) is recommended |
-| Pointing another repo's Build Validation at the PR pipeline | `prepare-target.sh` compares the PR's project + repo with the checked-out repo |
-| Changing YAML/policies in cicd-security | Branch policy, 2 Security reviewers, `selftest`, repo/pipeline permissions (see setup, section 6) |
-| Pushing directly to the app's `main` | The branch policy on `main` blocks it |
+| Add `.gitleaksignore`, `.semgrepignore`, `.trivyignore` to the app repository | Before scanning, `prepare-target.sh` removes the ignore files of every enabled scanner. This only happens on the agent and is never pushed back to the repository. The gate writes a warning and lists the files in the summary |
+| Comments `gitleaks:allow` or `# nosemgrep` in the code | Ignored. The Security team can allow them again with the setting `ALLOW_INLINE_SUPPRESSIONS: true` |
+| Add a custom config file (`.gitleaks.toml`, `trivy.yaml`, `.checkov.yaml`) to the app repository | The pipeline always points the scanner to the config in `tools/<tool>/` of cicd-security. The app repository's config files are removed just like ignore files |
+| Delete the files that declare libraries so Trivy sees nothing | Trivy fails if it finds no library declaration or lock file (`TRIVY_REQUIRE_MANIFEST: true`) |
+| Make a scanner crash or time out | The gate fails, because a report is missing or the exit code is not 0 |
+| Remove the security stages from the app pipeline | The envelope always adds them. A pipeline that does not use the envelope is blocked by the Required template check at deployment, and the compliance audit reports it |
+| Set `condition: always()` or `dependsOn: []` on a build or deploy stage | The envelope always adds the security stage to `dependsOn`, and adds the condition that the security stage must pass |
+| Put a deployment job in `buildStages` to deploy before the image scan | The envelope stops the pipeline while it is being built. If the deployment job is hidden in another template, the compliance audit finds it by reading the fully built YAML |
+| Declare the `appName` of another app that is in audit mode | `resolve_app.py` compares the URL of the repository being run with the registry. If they do not match, it fails |
+| Set pipeline variables such as `ALLOW_INLINE_SUPPRESSIONS=true`, `TRIVY_CACHE_DIR=<fake DB>`, `SEMGREP_RULESETS=...` | Every scanner setting is reloaded from the registry just before the scan, overwriting values the pipeline set |
+| Set `BASH_ENV`, `LD_PRELOAD`, `PYTHONPATH`, `DOCKER_HOST`, `PIP_INDEX_URL`, `PATH` to inject code | The security job sets these to empty. `pip install --isolated` ignores `PIP_*` variables. `common.sh` removes from `PATH` any folder inside the app's code |
+| Point `security` to a fake repository that has a `templates/envelope.yml` | The Required template check checks the exact repository, ref and path. The compliance audit checks the repository name |
+| Use an old envelope, or point straight at a branch (`refs/heads/<branch>`) | The compliance audit (`allowed_envelope_refs`) and the Required template check (ref) |
+| Change the pipeline in the UI so it runs a different YAML file | The compliance audit sees the latest run had no security stage. Lock the *Edit build pipeline* permission |
+| Edit `azure-pipelines.yml` | The Security team must approve changes to that path. The audit lists every commit that touched the file |
+| Deploy a different image from the one that was scanned | `save-image` records the sha256 hash. Deploy the scanned file itself (`docker load`) |
+| Point another repository's Build Validation at the PR pipeline | `prepare-target.sh` compares the PR's project and repository with the repository that was checked out |
+| Edit YAML or policies in cicd-security | Branch policies, 2 Security reviewers, `selftest`, and permissions on the repository and pipelines (see [setup-azure-devops.md](setup-azure-devops.md#6-protect-cicd-security-itself)) |
+| Push straight to the app's `main` | The branch policy on `main` does not allow it |
 
-**The real limit:** the envelope runs in a pipeline the app team can edit, so it is not a sandbox against someone who deliberately tries to break it and has project admin rights. The final guarantee is the layers the app team cannot change: the security-owned PR gate, the required reviewer, the Required template check and the daily compliance audit. A Project Administrator of the app project can always delete branch policies; limit how many people have this right and monitor the Auditing log.
+The real limit: the envelope runs inside a pipeline the app team can edit. So it cannot stop someone who deliberately wants to break it and has project admin rights. The final protection is the set of controls the app team cannot change: the Security team's PR gate, the required reviewer, the Required template check and the daily compliance audit. A Project Administrator of the app's project can always delete branch policies, so keep that group small and watch the Auditing log.
 
 ## 7. Reading the results
 
-- **The run's Extensions / Summary tab:** the *Security gate* table with blocking, warning, suppressed, expired exceptions and ignored suppression files.
-- **Annotations:** each blocking or warning finding is an error/warning in the log, with file and line.
-- **Artifact `security-reports-<stage>-<attempt>`:** the raw report of each tool, `gate-result.json` (normalised results, with fingerprints), `scan-context.json` (which commit was scanned and with what scope), `resolved.json` (tools and settings applied), `metrics.json` (telemetry: per-tool duration, decision, switches), `sbom/*.cdx.json` and `security-summary.md`.
-- **Scans tab** (requires the *SARIF SAST Scans Tab* extension): reads the `CodeAnalysisLogs` artifact (SARIF from Semgrep and Trivy, both source and image).
+After each run, the results are in these places:
+
+- The run's Extensions or Summary tab: the *Security gate* table lists blocking findings, warnings, findings ignored through an exception, expired exceptions, and the ignore files that were removed.
+- Annotations: each blocking finding or warning shows as an error or warning line in the log, with its file and line.
+- The `security-reports-<stage>-<attempt>` artifact, which holds:
+  - Each scanner's original report.
+  - `gate-result.json`: the normalized results, with a fingerprint for every finding.
+  - `scan-context.json`: which commit was scanned and over what range.
+  - `resolved.json`: the scanners and settings that were used.
+  - `metrics.json`: how long each scanner took, the gate's decision, and the switches in use.
+  - `sbom/*.cdx.json` and `security-summary.md`.
+- The Scans tab (needs the *SARIF SAST Scans Tab* extension): shows the `CodeAnalysisLogs` artifact, with the SARIF results of Semgrep and Trivy for both the code and the image.

@@ -1,23 +1,25 @@
 # Required template check
 
-The compliance audit **detects** pipelines that do not use the envelope, but only after the fact. The Required template check **prevents** it up front: a job that uses a protected resource (environment, service connection, agent pool, variable group, secure file, repository) is stopped if the pipeline does not `extends` the right template from the right repo and ref.
+The compliance audit finds pipelines that do not use the envelope, but only after the fact. The Required template check blocks them beforehand.
 
-With this model, attach the check to:
+How it works: you attach the check to a resource you want to protect, for example the environment used for deployment. From then on, whenever a job wants to use that resource, Azure DevOps checks the job's pipeline. If the pipeline does not `extends` the right template, from the right repository and the right version, the job is stopped.
 
-- **Environments** used for deployment (`dev-01-prod`, `dev-01-dev`, …)
-- **Service connections** used to deploy or push images (Azure Resource Manager, Kubernetes, container registry)
+Resources that can carry the check: environments, service connections, agent pools, variable groups, secure files and repositories. In this model, attach the check to:
 
-The check requires: repository `<security project>/cicd-security`, ref `refs/tags/v2`, path `templates/envelope.yml`.
+- The environments used for deployment, for example `dev-01-prod`, `dev-01-dev`.
+- The service connections used to deploy or push images, for example connections to Azure Resource Manager, Kubernetes or a container registry.
 
-## Limitations
+The check needs three values: the repository `<security project>/cicd-security`, the ref `refs/tags/v2`, and the path `templates/envelope.yml`.
 
-- The check only has an effect when the pipeline **uses** a protected resource. A pipeline that deploys nothing is not blocked by the check (but is still covered by the PR gate and the compliance audit).
-- The check only verifies the template being `extends`-ed, not which stage uses the resource. The envelope itself blocks `deployment` jobs in `buildStages`; a regular job using a service connection in `buildStages` (e.g. pushing an image before the scan) is caught only by the compliance audit. That is why you should attach the check to **environments** and use `deployment` jobs for every deployment step.
-- When a new envelope is released (`refs/tags/v3`), the check must accept the new ref too. Add a second required template for v3 during the transition, then remove v2 (see [releasing.md](releasing.md)).
+## Limits to know about
 
-## Option 1: UI
+- The check only matters when a pipeline uses a protected resource. A pipeline that deploys nothing is not stopped by this check. It is still covered by the PR gate and the compliance audit.
+- The check only looks at the template the pipeline `extends`, not at which stage uses the resource. The envelope already blocks `deployment` jobs inside `buildStages`. But an ordinary job in `buildStages` could still use a service connection, for example to push an image before it was scanned. Only the compliance audit finds that case. That is why you should attach the check to environments and use `deployment` jobs for every deployment step.
+- When you release a new envelope (`refs/tags/v3`), the check must accept the new version too. During the migration, add a second required template for `v3`. Once every app has moved, remove `v2` (see [releasing.md](releasing.md)).
 
-**Pipelines → Environments → `<environment>` → Approvals and checks → + → Required template → +**:
+## Option 1: the UI
+
+Go to **Pipelines → Environments → `<environment>` → Approvals and checks → + → Required template → +**, then fill in:
 
 | Field | Value |
 |---|---|
@@ -26,30 +28,30 @@ The check requires: repository `<security project>/cicd-security`, ref `refs/tag
 | Ref | `refs/tags/v2` |
 | Path to required template | `templates/envelope.yml` |
 
-Service connections: **Project settings → Service connections → `<connection>` → … → Approvals and checks**, same steps.
+For a service connection, go to **Project settings → Service connections → `<connection>` → … → Approvals and checks** and do the same.
 
-## Option 2: script
+## Option 2: the script
 
 ```bash
-# preview: find the resources and print the check that would be created
+# preview: finds the resources and prints the check that would be created
 AZURE_DEVOPS_EXT_PAT=... python scripts/configure_checks.py --org https://dev.azure.com/<org> \
     --project dev-01 --environment dev-01-prod --environment dev-01-dev --service-connection azure-prod
 
-# apply
+# make the changes
 ... --apply --check-type-id <id>
 ```
 
-Repo, ref and path come from `security` in `apps/registry.yaml` (change the ref with `--ref`). The script skips resources that already have that exact check.
+The script takes the repository, ref and path from the `security` block in `apps/registry.yaml`. To use a different ref, add `--ref`. Resources that already have exactly this check are skipped.
 
-**`--check-type-id`:** Microsoft does not publish the id of the *Required template* check type in the REST documentation. Create the check once in the UI, then read the id:
+About `--check-type-id`: Microsoft does not publish the id of the *Required template* check type in the REST API docs. So create this check once in the UI, then read the id with:
 
 ```
 GET https://dev.azure.com/<org>/<project>/_apis/pipelines/checks/configurations?resourceType=environment&resourceId=<environment id>&$expand=settings&api-version=7.1-preview.1
 ```
 
-In the result, `value[].type.id` of the check whose `type.name` is `ExtendsCheck` is the id to use. The script does not guess this id.
+In the result, find the check whose `type.name` is `ExtendsCheck`. Its `type.id` is the id you need. The script does not guess it.
 
-> The check configurations API is a **preview API**, and the script **has not been run against a real organization**. Run the preview first; after `--apply`, open the UI to confirm the check shows the right repo/ref/path.
+> This API is a preview API, and the script **has not been run against a real organization**. Run the preview first. After `--apply`, open the UI to make sure the check shows the right repository, ref and path.
 
 ## Option 3: Terraform
 
@@ -70,10 +72,10 @@ resource "azuredevops_check_required_template" "envelope_prod" {
 }
 ```
 
-Check the attribute names against the provider version you use before applying.
+Attribute names can differ between provider versions. Check them against the version you use before applying.
 
-## Testing
+## Checking that it works
 
-1. Create a test pipeline that does **not** extend the envelope and deploys to an environment with the check → the deploy stage stops with *Checks failed: Required template*.
-2. Run the app's pipeline (extends envelope `refs/tags/v2`) → the check passes.
-3. Change the app pipeline's `ref` to `refs/heads/main` → the check fails (and the compliance audit reports it too).
+1. Create a test pipeline that does not use the envelope and let it deploy to the protected environment. Correct result: the deploy stage stops with *Checks failed: Required template*.
+2. Run the app pipeline, which uses envelope `refs/tags/v2`. Correct result: the check passes.
+3. Change the app pipeline's `ref` to `refs/heads/main`. Correct result: the check fails, and the compliance audit also reports it.
