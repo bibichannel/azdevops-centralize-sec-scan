@@ -510,8 +510,14 @@ def make_api(org: str) -> RestApi:
         return RestApi(org, pat, bearer=False)
     token = _secret("SYSTEM_ACCESSTOKEN")
     if token:
-        print("[compliance] authenticating with the pipeline job token - results are limited, "
-              "set the secret variable COMPLIANCE_PAT (docs/compliance.md)")
+        raw = os.environ.get("AZURE_DEVOPS_EXT_PAT", "")
+        why = ("COMPLIANCE_PAT is not defined for this run (the macro stayed literal): check the variable name "
+               "and that it belongs to THIS pipeline or to a variable group linked to it"
+               if raw.strip().startswith("$(") else
+               "no PAT received (AZURE_DEVOPS_EXT_PAT is empty)" if "AZURE_DEVOPS_EXT_PAT" in os.environ else
+               "AZURE_DEVOPS_EXT_PAT is not mapped (pipelines/compliance-audit.yml on the default branch is older)")
+        print(f"[compliance] authenticating with the pipeline job token - results are limited: {why} "
+              "(docs/compliance.md)")
         return RestApi(org, token, bearer=True)
     raise SystemExit("set AZURE_DEVOPS_EXT_PAT (PAT) or SYSTEM_ACCESSTOKEN (pipeline job token)")
 

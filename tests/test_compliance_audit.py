@@ -274,8 +274,13 @@ class TestJobToken(AuditTestCase):
         from unittest import mock
         with mock.patch.dict(os.environ, {"AZURE_DEVOPS_EXT_PAT": "pat", "SYSTEM_ACCESSTOKEN": "job"}):
             self.assertFalse(audit.make_api("https://dev.azure.com/acme").job_token)
-        with mock.patch.dict(os.environ, {"AZURE_DEVOPS_EXT_PAT": "$(COMPLIANCE_PAT)", "SYSTEM_ACCESSTOKEN": "job"}):
+        import io
+        from contextlib import redirect_stdout
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"AZURE_DEVOPS_EXT_PAT": "$(COMPLIANCE_PAT)", "SYSTEM_ACCESSTOKEN": "job"}), \
+                redirect_stdout(out):
             self.assertTrue(audit.make_api("https://dev.azure.com/acme").job_token)
+        self.assertIn("COMPLIANCE_PAT is not defined for this run", out.getvalue())
 
 
 class TestConfig(unittest.TestCase):
