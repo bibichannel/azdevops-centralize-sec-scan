@@ -1,15 +1,14 @@
 flowchart LR
-    P["`**azure-pipelines.yml**
-    app repository, app team`"]
-    T["`**envelope and scanners**
-    cisd-security, pinned by tag`"]
-    C["`**registry and policies**
-    cisd-security, branch main`"]
-    P -- "extends @ v2" --> T
-    T -. "loads on every run" .-> C
+    subgraph APP["App repository · app team"]
+        P["azure-pipelines.yml<br/>build and deploy steps"]
+    end
+    subgraph SEC["cisd-security repository · Security team"]
+        T["Envelope + scanners<br/>pinned by tag"]
+        C[("Registry + policies<br/>read from main")]
+    end
+    P -->|extends @v2| T
+    T -.->|loads on every run| C
+    classDef sec fill:#eef2ff,stroke:#6366f1,color:#1e1b4b
+    classDef app fill:#f0fdf4,stroke:#22c55e,color:#14532d
     class P app
     class T,C sec
-    classDef sec fill:#eef2ff,stroke:#818cf8,stroke-width:1.5px,color:#1e1b4b
-    classDef app fill:#f0fdf4,stroke:#4ade80,stroke-width:1.5px,color:#14532d
-    classDef stop fill:#fef2f2,stroke:#f87171,stroke-width:1.5px,color:#7f1d1d
-    classDef plain fill:#ffffff,stroke:#d4d4d8,stroke-width:1.5px,color:#27272a
