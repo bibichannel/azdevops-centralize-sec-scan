@@ -110,4 +110,4 @@ Repo bị xoá vào recycle bin (khôi phục được trong 30 ngày), project 
 | Run bị kẹt *No hosted parallelism* | Xem mục 1.3 |
 | `Security - image` fail trên `main` của app-01 | Base image `python:3.12-slim` vừa có CVE CRITICAL đã có bản vá. Đó là gate đang hoạt động đúng; build lại sau khi image được cập nhật, hoặc thêm exception có hạn |
 
-> Script viết theo REST API có tài liệu (api-version 7.1) và đã được kiểm tra với một bản giả lập Azure DevOps (`tests/test_quickstart.py`), nhưng **chưa chạy với organization thật**. Nếu một bước báo lỗi, gửi mình toàn bộ output.
+> Script viết theo REST API có tài liệu (api-version 7.1). Script được kiểm tra bằng một bản giả lập Azure DevOps (`tests/test_quickstart.py`) và đã chạy trọn vẹn trên một organization thật với self-hosted agent. Nếu một bước báo lỗi, gửi mình toàn bộ output.
