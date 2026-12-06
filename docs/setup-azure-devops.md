@@ -145,6 +145,5 @@ Project Administrator của `Shop` luôn xoá được branch policy. Cơ chế 
 
 ## 12. Agent
 
-- Job bảo mật trong envelope luôn chạy trên Microsoft-hosted `ubuntu-latest` (team app không đổi được). Muốn dùng self-hosted pool: sửa `pool` trong `templates/envelope.yml` (phát hành bản mới).
-- Pipeline do security sở hữu: `pool` theo registry (`defaults.pool` hoặc của từng app).
-- Self-hosted cần Docker, git ≥ 2.30, Python 3.12 trong tool cache, và truy cập `ghcr.io`, Docker Hub, `semgrep.dev`, PyPI, DB mirror của Trivy.
+- Mặc định: Microsoft-hosted `ubuntu-latest`.
+- Self-hosted: `python scripts/generate_pipelines.py --set-pool <pool>` chuyển **mọi** job bảo mật sang pool đó. Team app không đổi được pool của job bảo mật. Yêu cầu của agent và khuyến nghị (pool riêng, agent dùng một lần): [self-hosted-agents.md](self-hosted-agents.md).

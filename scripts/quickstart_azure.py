@@ -120,6 +120,17 @@ class Config:
     apps: list[AppSpec]
     test_pull_requests: bool = True
     queue_runs: bool = True
+    agent_pool: str | None = None        # self-hosted pool; None = Microsoft-hosted ubuntu-latest
+    agent_name: str | None = None        # optional: pin the jobs to one agent of the pool
+
+    @property
+    def pool(self) -> dict:
+        if not self.agent_pool:
+            return {"vmImage": "ubuntu-latest"}
+        pool: dict = {"name": self.agent_pool}
+        if self.agent_name:
+            pool["demands"] = [f"Agent.Name -equals {self.agent_name}"]
+        return pool
 
     @property
     def org(self) -> str:
@@ -168,9 +179,15 @@ def load_config(path: Path) -> Config:
     if len({a.name for a in apps}) != len(apps):
         raise ValueError(f"{path}: app names must be unique")
     opts = raw.get("options") or {}
+    agent = raw.get("agent") or {}
+    pool_name = str(agent.get("pool") or "").strip() or None
+    agent_name = str(agent.get("name") or "").strip() or None
+    if agent_name and not pool_name:
+        raise ValueError(f"{path}: agent.name needs agent.pool")
     return Config(security=security, tag=str(raw.get("envelope_tag") or "v2"), apps=apps,
                   test_pull_requests=bool(opts.get("test_pull_requests", True)),
-                  queue_runs=bool(opts.get("queue_runs", True)))
+                  queue_runs=bool(opts.get("queue_runs", True)),
+                  agent_pool=pool_name, agent_name=agent_name)
 
 
 # --------------------------------------------------------------------------- #
@@ -247,11 +264,21 @@ def build_security_tree(cfg: Config) -> dict[str, bytes]:
         comp = stage / "policies" / "compliance.yaml"
         write_lf(comp, demo_compliance(cfg, comp.read_text(encoding="utf-8")))
         gen = stage / "scripts" / "generate_pipelines.py"
-        for args in ([], ["--check"]):
+        pool_args: list[str] = []
+        if cfg.agent_pool:
+            pool_args = ["--set-pool", cfg.agent_pool]
+            if cfg.agent_name:
+                pool_args += ["--pool-demand", f"Agent.Name -equals {cfg.agent_name}"]
+        for args in (pool_args, ["--check"]):
             r = subprocess.run([sys.executable, str(gen), *args], capture_output=True, text=True)
             if r.returncode != 0:
                 raise SystemExit(f"generating the demo configuration failed:\n{r.stdout}{r.stderr}")
         return read_tree(stage)
+
+
+def pool_block(cfg: Config, indent: int) -> str:
+    text = yaml.safe_dump({"pool": cfg.pool}, sort_keys=False, default_flow_style=False)
+    return "".join(" " * indent + line + "\n" for line in text.splitlines())
 
 
 def app_pipeline(cfg: Config, app: AppSpec) -> str:
@@ -259,9 +286,7 @@ def app_pipeline(cfg: Config, app: AppSpec) -> str:
           - job: image
             displayName: Build image
             dependsOn: test
-            pool:
-              vmImage: ubuntu-latest
-            steps:
+{pool_block(cfg, 12)}            steps:
               - script: docker build -t {app.name}:$(Build.BuildId) .
                 displayName: docker build
               # save the image as an artifact for the security image stage
@@ -278,9 +303,7 @@ def app_pipeline(cfg: Config, app: AppSpec) -> str:
         jobs:
           - deployment: deploy
             environment: {app.name}-dev
-            pool:
-              vmImage: ubuntu-latest
-            strategy:
+{pool_block(cfg, 12)}            strategy:
               runOnce:
                 deploy:
                   steps:
@@ -315,15 +338,13 @@ extends:
         jobs:
           - job: test
             displayName: Unit tests
-            pool:
-              vmImage: ubuntu-latest
-            steps:
-              - task: UsePythonVersion@0
-                inputs:
-                  versionSpec: '3.12'
+{pool_block(cfg, 12)}            steps:
+              # plain python3 + venv: works on Microsoft-hosted and self-hosted agents
+              # (UsePythonVersion@0 needs a pre-filled tool cache on self-hosted agents)
               - script: |
-                  python -m pip install -r requirements.txt
-                  python -m unittest discover -s tests -v
+                  python3 -m venv .venv
+                  .venv/bin/python -m pip install -r requirements.txt
+                  .venv/bin/python -m unittest discover -s tests -v
                 displayName: Unit tests
 {image_job if app.image else ""}{deploy if app.image else ""}"""
 
@@ -471,6 +492,8 @@ class Quickstart:
         self.me: dict = {}
         self.instance_id: str | None = None
         self.pending_prs: set[str] = set()     # repos updated through a PR (not merged yet)
+        self.queues: dict[str, dict[str, int]] = {}   # project -> pool name -> queue id
+        self.pool_id: int | None = None
 
     # ---------------------------------------------------------------- helpers
     def log(self, msg: str) -> None:
@@ -652,9 +675,76 @@ class Quickstart:
 
     # ---------------------------------------------------------------- 3. pipelines
     def queue_id(self, project: str) -> int | None:
+        name = self.cfg.agent_pool or "Azure Pipelines"
+        if name in self.queues.get(project, {}):
+            return self.queues[project][name]
         queues = self.c.call("GET", self.c.proj(project, "distributedtask/queues"), api=PREVIEW,
-                             params={"queueName": "Azure Pipelines"}).get("value", [])
+                             params={"queueName": name}).get("value", [])
         return queues[0]["id"] if queues else None
+
+    def ensure_pool(self) -> None:
+        """Self-hosted pool: exists, has an online agent, is usable from every project."""
+        cfg = self.cfg
+        if not cfg.agent_pool:
+            self.log("  = Microsoft-hosted agents (ubuntu-latest)")
+            return
+        pools = self.c.call("GET", self.c.org("distributedtask/pools"), params={"poolName": cfg.agent_pool}).get("value", [])
+        pool = next((p for p in pools if p.get("name") == cfg.agent_pool), None)
+        if not pool:
+            names = [p.get("name") for p in self.c.call("GET", self.c.org("distributedtask/pools")).get("value", [])]
+            raise AzureError(404, f"agent pool {cfg.agent_pool!r} not found in the organisation; pools: {', '.join(map(str, names))}")
+        self.pool_id = pool["id"]
+        agents = self.c.call("GET", self.c.org(f"distributedtask/pools/{pool['id']}/agents"),
+                             params={"includeCapabilities": "true"}).get("value", [])
+        usable = [a for a in agents if a.get("enabled", True) and (not cfg.agent_name or a.get("name") == cfg.agent_name)]
+        if cfg.agent_name and not usable:
+            raise AzureError(404, f"agent {cfg.agent_name!r} not found in pool {cfg.agent_pool!r}; agents: "
+                                  f"{', '.join(a.get('name', '?') for a in agents) or 'none'}")
+        online = [a for a in usable if str(a.get("status")).lower() == "online"]
+        what = f"agent {cfg.agent_name}" if cfg.agent_name else f"{len(usable)} agent(s)"
+        self.log(f"  = pool {cfg.agent_pool} (id {pool['id']}): {what}, {len(online)} online")
+        if not online:
+            self.warn(f"no online agent in pool {cfg.agent_pool}: runs will wait in the queue until one is online")
+        for a in usable:
+            caps = {k.lower() for k in (a.get("systemCapabilities") or {})} | \
+                   {k.lower() for k in (a.get("userCapabilities") or {})}
+            missing = [c for c in ("docker", "git", "python3") if c not in caps]
+            if missing:
+                # hint only: capabilities are scanned when the agent STARTS (a tool installed later is
+                # not reported until the agent service restarts)
+                self.warn(f"agent {a.get('name')}: {', '.join(missing)} not in its capabilities (scanned when the agent "
+                          "starts: restart the agent service after installing tools / adding its user to the docker "
+                          "group) - see docs/self-hosted-agents.md")
+        for project in cfg.projects:
+            if project not in self.projects:
+                self.doing(f"add pool {cfg.agent_pool} to project {project}")
+                continue
+            qid = self.queue_id(project)
+            if qid:
+                self.log(f"  = pool {cfg.agent_pool} available in project {project} (queue {qid})")
+            elif self.doing(f"add pool {cfg.agent_pool} to project {project}"):
+                qid = self.c.call("POST", self.c.proj(project, "distributedtask/queues"), {
+                    "name": cfg.agent_pool, "pool": {"id": pool["id"]}}, api=PREVIEW,
+                    params={"authorizePipelines": "false"})["id"]
+            if qid:
+                self.queues.setdefault(project, {})[cfg.agent_pool] = qid
+
+    def authorize_pool(self) -> None:
+        """Let the quickstart's pipelines use the self-hosted pool without a 'Permit' click."""
+        if not self.cfg.agent_pool:
+            return
+        by_project: dict[str, list[dict]] = {}
+        for d in self.defs.values():
+            by_project.setdefault(d["_project"], []).append(d)
+        for project, defs in by_project.items():
+            qid = self.queues.get(project, {}).get(self.cfg.agent_pool)
+            if not qid or not self.doing(f"authorize {len(defs)} pipeline(s) of {project} to use pool {self.cfg.agent_pool}"):
+                continue
+            try:
+                self.c.call("PATCH", self.c.proj(project, f"pipelines/pipelinepermissions/queue/{qid}"),
+                            {"pipelines": [{"id": d["id"], "authorized": True} for d in defs]}, api=PREVIEW)
+            except AzureError as exc:
+                self.warn(f"authorizing pool {self.cfg.agent_pool} in {project} failed ({exc}): click 'Permit' on the first run")
 
     def ensure_pipeline(self, project: str, name: str, folder: str, repo_ref: RepoRef, yaml_path: str) -> dict | None:
         repo = self.repos.get(repo_ref.path)
@@ -668,7 +758,7 @@ class Quickstart:
         elif self.doing(f"create pipeline {project}/{name} ({repo_ref.path}:{yaml_path})"):
             queue = self.queue_id(project)
             if queue is None:
-                raise AzureError(0, f"no 'Azure Pipelines' agent queue in project {project}")
+                raise AzureError(0, f"no '{self.cfg.agent_pool or 'Azure Pipelines'}' agent queue in project {project}")
             definition = self.c.call("POST", self.c.proj(project, "build/definitions"), {
                 "name": name, "path": folder, "type": "build", "quality": "definition",
                 "queue": {"id": queue},
@@ -851,6 +941,7 @@ class Quickstart:
             self.ensure_project(p)
         for ref in [sec] + [a.ref for a in cfg.apps]:
             self.ensure_repo(ref)
+        self.ensure_pool()
 
         self.log(f"\n[2/8] Security repository {sec.path}")
         tree = build_security_tree(cfg)
@@ -880,6 +971,7 @@ class Quickstart:
             self.grant_read(sec.project, app.ref)        # sec-<app>-full / compliance read the app repo
             self.authorize([app.name, f"sec-{app.name}-pr"], sec)
             self.authorize([f"sec-{app.name}-pr", f"sec-{app.name}-full", app.name], app.ref)
+        self.authorize_pool()
 
         self.log("\n[6/8] Branch policies")
         for app in cfg.apps:
@@ -907,7 +999,9 @@ class Quickstart:
         self.log("\nLinks:")
         for link in self.links:
             self.log(f"  {link}")
-        self.log("\nNot automated (see docs/required-template-check.md): Required template check on the"
+        self.log("\nNot automated: the compliance audit needs a read-only PAT in the secret variable COMPLIANCE_PAT"
+                 " of cisd-security-compliance (docs/compliance.md).")
+        self.log("Not automated (see docs/required-template-check.md): Required template check on the"
                  f" environment(s) {', '.join(a.name + '-dev' for a in cfg.apps if a.image) or '-'}"
                  " - they are created by the first deployment run.")
         if self.warnings:

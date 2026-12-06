@@ -128,6 +128,7 @@ class App:
 class Registry:
     security: SecurityRepo
     apps: list[App]
+    default_pool: dict[str, Any] = field(default_factory=lambda: {"vmImage": "ubuntu-latest"})
 
     def app(self, name: str) -> App | None:
         return next((a for a in self.apps if a.name == name), None)
@@ -324,7 +325,10 @@ def load_registry(path: Path, known_tools: dict[str, str]) -> Registry:
                 image=_load_image(defaults, entry, targets, where),
             )
         )
-    return Registry(security=security, apps=apps)
+    default_pool = defaults.get("pool", {"vmImage": "ubuntu-latest"})
+    if not isinstance(default_pool, dict) or not default_pool:
+        raise RegistryError("defaults.pool must be a mapping, e.g. {name: MyPool} or {vmImage: ubuntu-latest}")
+    return Registry(security=security, apps=apps, default_pool=default_pool)
 
 
 # --------------------------------------------------------------------------- #
@@ -498,6 +502,75 @@ def validate_policies(apps: list[App], known_tools: dict[str, str], today: dt.da
     return errors
 
 
+POOL_FILES = ("modules/source-scan-job.yml", "modules/image-scan-job.yml", "templates/security-scan.yml")
+
+
+def check_pools(registry: Registry, root: Path = ROOT) -> list[str]:
+    """Every security job runs on ONE agent pool: defaults.pool of the registry.
+
+    Template expressions cannot read the registry, so the pool is also written in
+    the module defaults (used by the envelope) and in pipelines/*.yml; this check
+    keeps those copies identical."""
+    errors = []
+    want = registry.default_pool
+    for rel in POOL_FILES:
+        data = yaml.safe_load((root / rel).read_text(encoding="utf-8")) or {}
+        got = next((p.get("default") for p in data.get("parameters") or [] if p.get("name") == "pool"), None)
+        if got != want:
+            errors.append(f"{rel}: default pool {got} differs from defaults.pool {want} in apps/registry.yaml")
+    for f in sorted((root / "pipelines").glob("*.yml")):
+        got = (yaml.safe_load(f.read_text(encoding="utf-8")) or {}).get("pool")
+        if got != want:
+            errors.append(f"pipelines/{f.name}: pool {got} differs from defaults.pool {want} in apps/registry.yaml")
+    return errors
+
+
+def _replace_mapping_block(text: str, header: re.Pattern, mapping: dict[str, Any], where: str) -> str:
+    """Replace the indented block under the first line matching `header` (a line ending
+    with `<key>:`) by `mapping`, keeping everything else (comments included)."""
+    lines = text.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        if header.match(line):
+            indent = len(line) - len(line.lstrip())
+            end = i + 1
+            while end < len(lines) and (not lines[end].strip() or
+                                        len(lines[end]) - len(lines[end].lstrip()) > indent):
+                end += 1
+            while end > i + 1 and not lines[end - 1].strip():   # keep blank lines after the block
+                end -= 1
+            return "".join(lines[: i + 1]) + _block(mapping, indent + 2) + "".join(lines[end:])
+    raise RegistryError(f"{where}: cannot find the pool block to update")
+
+
+def set_pool(pool: dict[str, Any], root: Path = ROOT) -> list[str]:
+    """Point ALL security jobs to `pool` (registry defaults.pool + its copies)."""
+    changed = []
+    edits = [("apps/registry.yaml", re.compile(r"^defaults:\s*$"), None)]
+    edits += [(rel, re.compile(r"^\s*- name: pool\b"), "default") for rel in POOL_FILES]
+    edits += [(f"pipelines/{f.name}", re.compile(r"^pool:\s*(#.*)?$"), None)
+              for f in sorted((root / "pipelines").glob("*.yml"))]
+    for rel, header, sub in edits:
+        path = root / rel
+        text = path.read_text(encoding="utf-8")
+        if rel == "apps/registry.yaml":
+            # the `pool:` key inside `defaults:`
+            start = next(i for i, l in enumerate(text.splitlines(keepends=True)) if header.match(l))
+            head = "".join(text.splitlines(keepends=True)[: start + 1])
+            new = head + _replace_mapping_block(text[len(head):], re.compile(r"^  pool:\s*(#.*)?$"), pool, rel)
+        elif sub:
+            lines = text.splitlines(keepends=True)
+            start = next(i for i, l in enumerate(lines) if header.match(l))
+            head = "".join(lines[: start + 1])
+            new = head + _replace_mapping_block(text[len(head):], re.compile(r"^\s*default:\s*$"), pool, rel)
+        else:
+            new = _replace_mapping_block(text, header, pool, rel)
+        if new != text:
+            with path.open("w", encoding="utf-8", newline="\n") as fh:
+                fh.write(new)
+            changed.append(rel)
+    return changed
+
+
 def generated_files(registry: Registry, targets: dict[str, str]) -> dict[Path, str]:
     files: dict[Path, str] = {}
     for app in registry.apps:
@@ -526,7 +599,27 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--check", action="store_true", help="validate and fail if generated files are out of date")
     ap.add_argument("--describe", metavar="APP", help="print the resolved configuration of one app as JSON")
     ap.add_argument("--today", help="override today's date (YYYY-MM-DD), for tests")
+    ap.add_argument("--set-pool", metavar="POOL",
+                    help="move ALL security jobs to this agent pool (self-hosted pool name, or "
+                         "vmImage:ubuntu-latest for Microsoft-hosted), then regenerate")
+    ap.add_argument("--pool-demand", action="append", default=[], metavar="DEMAND",
+                    help="with --set-pool: agent demand, e.g. \"Agent.Name -equals ubuntu-01\" (repeatable)")
     args = ap.parse_args(argv)
+    if args.set_pool:
+        if args.set_pool.startswith("vmImage:"):
+            pool: dict[str, Any] = {"vmImage": args.set_pool.split(":", 1)[1]}
+        else:
+            pool = {"name": args.set_pool}
+        if args.pool_demand:
+            if "vmImage" in pool:
+                ap.error("--pool-demand only applies to a self-hosted pool")
+            pool["demands"] = list(args.pool_demand)
+        try:
+            for rel in set_pool(pool):
+                print(f"pool -> {rel}")
+        except (RegistryError, StopIteration) as exc:
+            print(f"ERROR: cannot update the pool: {exc}", file=sys.stderr)
+            return 2
     today = dt.date.fromisoformat(args.today) if args.today else dt.date.today()
 
     try:
@@ -550,7 +643,7 @@ def main(argv: list[str] | None = None) -> int:
         }, indent=2))
         return 0
 
-    errors = validate_policies(registry.apps, known_tools, today)
+    errors = validate_policies(registry.apps, known_tools, today) + check_pools(registry)
     files = generated_files(registry, targets)
     orphans = find_orphans(set(files))
 

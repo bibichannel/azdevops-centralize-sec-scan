@@ -13,6 +13,7 @@ Requirements: Python >= 3.9 and PyYAML (py -m pip install --user -r scripts/requ
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -64,6 +65,10 @@ def test() -> int:
 def lint() -> int:
     shellcheck = shutil.which("shellcheck")
     if not shellcheck:
+        if os.environ.get("TF_BUILD", "").lower() == "true":
+            # never skip silently in the selftest pipeline (self-hosted agents: apt install shellcheck)
+            print("##vso[task.logissue type=error]shellcheck is not installed on this agent (apt install shellcheck)")
+            return 1
         print("shellcheck not installed - skipped (it runs in the selftest pipeline).")
         return 0
     scripts = sorted(str(p.relative_to(ROOT)) for p in [*ROOT.glob("scripts/*.sh"), *ROOT.glob("tools/*/run.sh")])

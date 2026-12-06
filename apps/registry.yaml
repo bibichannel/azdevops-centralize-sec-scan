@@ -32,7 +32,11 @@
 #   image           required  true = the app pipeline MUST publish an image for the
 #                             security image stage (fails otherwise)
 #                   tools     image scanners (default [trivy-image])
-#   pool            agent pool of the security-owned pipelines, e.g. {name: MyPool}
+#   pool            agent pool of the security-owned pipelines of the app, e.g. {name: MyPool}.
+#                   defaults.pool is THE pool of all security jobs: it must also be the
+#                   pool default in modules/*-scan-job.yml, templates/security-scan.yml
+#                   and pipelines/*.yml (`python tasks.py check` verifies it, see
+#                   docs/self-hosted-agents.md)
 #   timeout_minutes job timeout of the security-owned pipelines
 #   full_scan_cron  cron (UTC) of the weekly full scan; "H" = minute derived from
 #                   the app name, so 50 apps do not all start at the same minute

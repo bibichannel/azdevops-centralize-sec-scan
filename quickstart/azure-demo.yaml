@@ -21,6 +21,11 @@ apps:
     repo: https://trunglk150901@dev.azure.com/trunglk150901/security-centralization/_git/app-02
     image: false
 
+# Agents. Remove this block to use Microsoft-hosted ubuntu-latest.
+agent:
+  pool: ubuntu                         # self-hosted agent pool (Organization settings > Agent pools)
+  name: ubuntu-01                      # optional: pin every job to this agent of the pool
+
 options:
   test_pull_requests: true             # branch test/security-gate with vulnerable code + PR per app
   queue_runs: true                     # run the app pipelines, full scans and selftest once

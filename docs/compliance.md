@@ -37,11 +37,15 @@ Khi phát hành envelope mới, thêm ref/version mới vào hai danh sách; khi
 ## Cài đặt
 
 1. Tạo pipeline `cisd-security-compliance` từ `/pipelines/compliance-audit.yml` trong project của cisd-security.
-2. Quyền cho `<project security> Build Service (<org>)` trên **mọi project được audit**:
-   - **Read** trên repositories (đọc file pipeline, danh sách repo, commit, policy)
-   - **View builds** và **View build pipeline** (definitions, runs, timeline)
-   - Preview API (`POST _apis/pipelines/{id}/preview`) có thể cần thêm quyền **Queue builds** trên pipeline của app. Nếu thiếu, audit ghi `expanded-yaml` ở mức *warning* "preview failed" thay vì bỏ qua âm thầm. *(Quyền chính xác của preview API chưa được xác minh trên organization thật.)*
-3. Nếu *Limit job authorization scope to current project* đang bật, cấp các quyền trên một cách tường minh, giống như cách cấp quyền cross-project ở [setup-azure-devops.md](setup-azure-devops.md).
+2. **Cấp một PAT chỉ đọc cho audit.** Token mặc định của job (`System.AccessToken`) **không đủ**:
+   - Khi *Protect access to repositories in YAML pipelines* bật (mặc định với project mới), token chỉ thấy các repo mà chính YAML tham chiếu. Audit khi đó báo `repository ... not found` cho mọi app, kể cả app cùng project, và không phát hiện được repo chưa đăng ký.
+   - Khi *Limit job authorization scope to current project* bật, token không vào được project khác.
+
+   Làm như sau:
+   - Tạo PAT (tốt nhất của một **service account** chỉ dùng cho việc này) với scope **Code: Read**, **Build: Read & execute** (preview API là POST), **Project and Team: Read**. Đặt hạn và nhắc gia hạn.
+   - Pipeline `cisd-security-compliance` → **Edit → Variables → New variable**: tên `COMPLIANCE_PAT`, dán PAT, đánh dấu **Keep this value secret**. Có thể dùng variable group thay thế.
+   - YAML map nó vào `AZURE_DEVOPS_EXT_PAT`. Script ưu tiên PAT, chỉ dùng job token khi không có PAT, và khi đó ghi rõ trong log rằng kết quả bị giới hạn.
+3. Service account cần quyền **Read** trên các project được audit (thêm vào nhóm Readers của từng project là đủ).
 
 Chạy thử trên máy (PAT cần scope *Code: Read*, *Build: Read*, *Project and Team: Read*):
 

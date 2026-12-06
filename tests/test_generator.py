@@ -190,6 +190,38 @@ class TestRepository(unittest.TestCase):
             for tool in app.all_tools:
                 self.assertIn(tool, policy.tools, f"{app.name}/{tool}")
 
+    def test_set_pool_moves_every_security_job_and_round_trips(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as d:
+            copy = Path(d) / "repo"
+            shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+            gen_py = str(copy / "scripts" / "generate_pipelines.py")
+            r = subprocess.run([sys.executable, gen_py, "--set-pool", "pool-under-test", "--pool-demand",
+                                "Agent.Name -equals agent-under-test"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(subprocess.run([sys.executable, gen_py, "--check"], capture_output=True).returncode, 0)
+            want = {"name": "pool-under-test", "demands": ["Agent.Name -equals agent-under-test"]}
+            self.assertEqual(yaml.safe_load((copy / "pipelines" / "selftest.yml").read_text())["pool"], want)
+            self.assertEqual(yaml.safe_load((copy / "apps" / "registry.yaml").read_text())["defaults"]["pool"], want)
+            first_app = sorted((copy / "apps").glob("*/security-pr.yml"))[0]
+            self.assertEqual(yaml.safe_load(first_app.read_text())["extends"]["parameters"]["pool"], want)
+            # back to this repository's own pool (whatever it is) -> files identical again
+            original = gen.load_registry(ROOT / "apps" / "registry.yaml", TOOLS).default_pool
+            back = [f"vmImage:{original['vmImage']}"] if "vmImage" in original else [original["name"]]
+            for demand in original.get("demands") or []:
+                back += ["--pool-demand", demand]
+            subprocess.run([sys.executable, gen_py, "--set-pool", *back], capture_output=True, check=True)
+            for rel in ("modules/source-scan-job.yml", "apps/registry.yaml", "pipelines/selftest.yml"):
+                self.assertEqual((copy / rel).read_text(), (ROOT / rel).read_text(), rel)
+
+    def test_check_detects_a_pool_copy_that_differs(self):
+        reg = gen.load_registry(ROOT / "apps" / "registry.yaml", TOOLS)
+        self.assertEqual(gen.check_pools(reg), [])
+        reg.default_pool = {"name": "elsewhere"}
+        errors = gen.check_pools(reg)
+        self.assertTrue(any("modules/source-scan-job.yml" in e for e in errors))
+        self.assertTrue(any("pipelines/selftest.yml" in e for e in errors))
+
     def test_describe(self):
         # works on any registry content (the quickstart rewrites it for the test organisation)
         reg = gen.load_registry(ROOT / "apps" / "registry.yaml", TOOLS)

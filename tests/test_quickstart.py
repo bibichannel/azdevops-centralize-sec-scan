@@ -45,6 +45,11 @@ class FakeAzure:
         self.acl: list[dict] = []
         self.aces: dict[tuple[str, str], dict[str, tuple[int, int]]] = {}
         self.environments: list[dict] = []
+        self.queues: list[dict] = []
+        self.queue_permissions: list[tuple[str, int, list[int]]] = []
+        self.pools = [{"id": 9, "name": "Azure Pipelines"}, {"id": 12, "name": "ubuntu"}]
+        caps = {"docker": "/usr/bin/docker", "git": "/usr/bin/git", "python3": "/usr/bin/python3"}
+        self.agents = {12: [{"name": "ubuntu-01", "status": "online", "enabled": True, "systemCapabilities": caps}]}
         self.permissions: list[tuple[str, str, list[int]]] = []
         self.policies: list[dict] = []
         self.prs: list[dict] = []
@@ -65,6 +70,7 @@ class FakeAzure:
     def _create_project(self, name):
         project = {"id": self._id("proj"), "name": name}
         self.projects[name] = project
+        self.queues.append({"id": 7, "name": "Azure Pipelines", "project": name, "pool": {"id": 9}})
         self._create_repo(project, name)         # Azure creates a default repo named like the project
         return project
 
@@ -123,6 +129,12 @@ class FakeAzure:
             if not p:
                 raise qs.AzureError(404, rest)
             return p
+        if rest == "distributedtask/pools":
+            name = params.get("poolName")
+            return {"value": [p for p in self.pools if not name or p["name"] == name]}
+        m = re.match(r"^distributedtask/pools/(\d+)/agents$", rest)
+        if m:
+            return {"value": self.agents.get(int(m.group(1)), [])}
         if rest.startswith("accesscontrolentries/") and method == "DELETE":
             ns = rest.split("/", 1)[1]
             self.aces.get((ns, params["token"]), {}).pop(params["descriptors"], None)
@@ -154,8 +166,15 @@ class FakeAzure:
             return self.repo_call(method, repo, m.group("sub") or "", body, params)
         if rest == "build/generalsettings":
             return {"enforceJobAuthScope": self.job_scope.get(project["name"], True)}
+        if rest == "distributedtask/queues" and method == "POST":
+            q = {"id": 100 + len(self.queues), "name": body["name"], "project": project["name"], "pool": body["pool"]}
+            self.queues.append(q)
+            return q
         if rest == "distributedtask/queues":
-            return {"value": [{"id": 7, "name": "Azure Pipelines"}]}
+            return {"value": [q for q in self.queues if q["project"] == project["name"] and q["name"] == params["queueName"]]}
+        if rest.startswith("pipelines/pipelinepermissions/queue/"):
+            self.queue_permissions.append((project["name"], int(rest.rsplit("/", 1)[1]), [p["id"] for p in body["pipelines"]]))
+            return {}
         m3 = re.match(r"^build/definitions/(\d+)$", rest)
         if m3 and method == "DELETE":
             self.defs = [d for d in self.defs if d["id"] != int(m3.group(1))]
@@ -412,6 +431,57 @@ class TestJobScope(unittest.TestCase):
         self.assertIn(("repoV2", f"svc;Project Collection Build Service ({ORG})"), who)
         self.assertNotIn(("repoV2", f"svc;security-centralization Build Service ({ORG})"), who)
         self.assertIn(("repoV2", f"svc;commercial-web-app Build Service ({ORG})"), who)
+
+
+class TestSelfHostedPool(unittest.TestCase):
+    def cfg(self, pool="ubuntu", agent="ubuntu-01"):
+        cfg = config()
+        cfg.agent_pool, cfg.agent_name = pool, agent
+        cfg.queue_runs = False
+        return cfg
+
+    def test_pool_everywhere(self):
+        fake = FakeAzure(projects=["security-centralization", "commercial-web-app"])
+        code, out, q = run(fake, cfg=self.cfg())
+        self.assertEqual(code, 0, out)
+        self.assertEqual(q.warnings, [])
+        want = {"name": "ubuntu", "demands": ["Agent.Name -equals ubuntu-01"]}
+        files = fake.files("security-centralization", "security-centralization")
+        self.assertEqual(yaml.safe_load(files["/apps/registry.yaml"])["defaults"]["pool"], want)
+        self.assertEqual(yaml.safe_load(files["/pipelines/selftest.yml"])["pool"], want)
+        self.assertEqual(yaml.safe_load(files["/apps/app-01/security-pr.yml"])["extends"]["parameters"]["pool"], want)
+        self.assertIn(b"name: ubuntu", files["/modules/source-scan-job.yml"])
+        app1 = yaml.safe_load(fake.files("commercial-web-app", "app-01")["/azure-pipelines.yml"])
+        self.assertEqual(app1["extends"]["parameters"]["buildStages"][0]["jobs"][0]["pool"], want)
+        # the pool was added to both projects and the pipelines may use it
+        ubuntu_queues = {q["project"]: q["id"] for q in fake.queues if q["name"] == "ubuntu"}
+        self.assertEqual(set(ubuntu_queues), {"security-centralization", "commercial-web-app"})
+        self.assertEqual({p for p, _, _ in fake.queue_permissions}, set(ubuntu_queues))
+        self.assertEqual(sum(len(ids) for _, _, ids in fake.queue_permissions), 8)
+        self.assertTrue(all(d["queue"]["id"] in ubuntu_queues.values() for d in fake.defs))
+        self.assertIn("pool ubuntu (id 12): agent ubuntu-01, 1 online", out)
+
+    def test_unknown_pool_lists_existing_ones(self):
+        fake = FakeAzure(projects=["security-centralization", "commercial-web-app"])
+        with self.assertRaisesRegex(qs.AzureError, "pools: Azure Pipelines, ubuntu"):
+            run(fake, cfg=self.cfg(pool="ubuntu-01", agent=None))
+
+    def test_unknown_agent_lists_agents(self):
+        fake = FakeAzure(projects=["security-centralization", "commercial-web-app"])
+        with self.assertRaisesRegex(qs.AzureError, "agents: ubuntu-01"):
+            run(fake, cfg=self.cfg(agent="ubuntu-02"))
+
+    def test_offline_agent_and_missing_tools_are_warned(self):
+        fake = FakeAzure(projects=["security-centralization", "commercial-web-app"])
+        fake.agents[12][0].update(status="offline", systemCapabilities={"git": "/usr/bin/git"})
+        code, out, q = run(fake, cfg=self.cfg())
+        self.assertEqual(code, 0, out)
+        self.assertTrue(any("no online agent" in w for w in q.warnings))
+        self.assertTrue(any("docker, python3 not in its capabilities" in w for w in q.warnings))
+
+    def test_config_file_block(self):
+        cfg = qs.load_config(ROOT / "quickstart" / "azure-demo.yaml")
+        self.assertEqual(cfg.pool, {"name": "ubuntu", "demands": ["Agent.Name -equals ubuntu-01"]})
 
 
 class TestProtectedBranch(unittest.TestCase):

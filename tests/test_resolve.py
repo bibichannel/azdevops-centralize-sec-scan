@@ -295,6 +295,49 @@ class TestLoadConfig(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
 
 
+@unittest.skipUnless(SHELL, "needs bash")
+class TestSetupPython(unittest.TestCase):
+    def test_creates_a_venv_and_puts_it_on_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            sec = Path(d) / "sec"
+            (sec / "scripts").mkdir(parents=True)
+            for f in ("setup-python.sh", "common.sh"):
+                shutil.copy(ROOT / "scripts" / f, sec / "scripts" / f)
+            (sec / "scripts" / "requirements.txt").write_text("")      # offline: nothing to install
+            tmp = Path(d) / "agent-tmp"
+            tmp.mkdir()
+            env = {**os.environ, "SEC_DIR": str(sec), "AGENT_TEMPDIRECTORY": str(tmp), "TF_BUILD": "True",
+                   "AGENT_TOOLSDIRECTORY": str(Path(d) / "no-tool-cache")}
+            r = subprocess.run(["bash", str(sec / "scripts" / "setup-python.sh")], env=env,
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn(f"##vso[task.prependpath]{tmp}/cisd-venv/bin", r.stdout)
+            self.assertTrue((tmp / "cisd-venv" / "bin" / "python").exists())
+
+
+    def test_explains_why_no_python_is_usable(self):
+        # Ubuntu's python3 without the python3-venv package has no ensurepip
+        with tempfile.TemporaryDirectory() as d:
+            sec, fake, minbin = Path(d) / "sec", Path(d) / "fake", Path(d) / "bin"
+            (sec / "scripts").mkdir(parents=True)
+            for f in ("setup-python.sh", "common.sh"):
+                shutil.copy(ROOT / "scripts" / f, sec / "scripts" / f)
+            (sec / "scripts" / "requirements.txt").write_text("")
+            fake.mkdir()
+            (fake / "python3").write_text("#!/bin/bash\ncat >/dev/null\necho \"3.12, No module named 'ensurepip'\"\n")
+            (fake / "python3").chmod(0o755)
+            minbin.mkdir()
+            for tool in ("dirname", "cat", "rm", "mkdir", "tr"):
+                os.symlink(shutil.which(tool), minbin / tool)
+            bash = shutil.which("bash")
+            r = subprocess.run([bash, str(sec / "scripts" / "setup-python.sh")], capture_output=True, text=True,
+                               env={"PATH": f"{fake}:{minbin}", "SEC_DIR": str(sec), "AGENT_TEMPDIRECTORY": d,
+                                    "TF_BUILD": "True", "HOME": d})
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("python3 (3.12, No module named 'ensurepip')", r.stdout)
+            self.assertIn("sudo apt install python3-venv", r.stdout)
+
+
 class TestRepositoryRegistry(unittest.TestCase):
     @mock.patch.dict(os.environ, {})
     def test_every_registered_app_resolves(self):

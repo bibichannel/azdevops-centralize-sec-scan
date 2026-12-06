@@ -1,0 +1,14 @@
+# Python >= 3.9 in a fresh virtual environment with scripts/requirements.txt,
+# first on PATH for the following steps. Works on Microsoft-hosted and
+# self-hosted agents (UsePythonVersion@0 needs a hand-filled tool cache on
+# self-hosted agents). See scripts/setup-python.sh.
+parameters:
+  - name: secDir          # where cisd-security is checked out
+    type: string
+    default: $(SEC_DIR)
+
+steps:
+  - bash: 'bash "${{ parameters.secDir }}/scripts/setup-python.sh"'
+    displayName: Python (virtual environment)
+    env:
+      SEC_DIR: ${{ parameters.secDir }}

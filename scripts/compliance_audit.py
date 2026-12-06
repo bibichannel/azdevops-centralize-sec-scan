@@ -97,6 +97,9 @@ class RestApi:
 
     def __init__(self, org_url: str, token: str, bearer: bool):
         self.org = org_url.rstrip("/")
+        # the pipeline job token (bearer) is usually limited to the repositories its YAML
+        # references ("Protect access to repositories in YAML pipelines") and to its project
+        self.job_token = bearer
         if bearer:
             self.auth = f"Bearer {token}"
         else:
@@ -315,7 +318,10 @@ def audit_app(api: Api, app: gen.App, registry: gen.Registry, cfg: ComplianceCon
 
     repo = next((r for r in api.repositories(app.project) if r.get("name", "").lower() == app.repository.lower()), None)
     if not repo:
-        add("repository", "error", f"repository {app.repo_path} not found (or the audit cannot read it)")
+        hint = (" - the audit runs with the pipeline's job token, which only reaches repositories its YAML "
+                "references when 'Protect access to repositories in YAML pipelines' is on: give it a PAT in the "
+                "secret variable COMPLIANCE_PAT (docs/compliance.md)") if getattr(api, "job_token", False) else ""
+        add("repository", "error", f"repository {app.repo_path} not found (or the audit cannot read it){hint}")
         return findings, telemetry
     repo_id = repo["id"]
     branch = app.default_branch
@@ -449,7 +455,11 @@ def run_audit(api: Api, registry: gen.Registry, cfg: ComplianceConfig, now: dt.d
             f, t = [Finding(app.name, "api", "error", str(exc))], {"app": app.name}
         findings += f
         telemetry.append(t)
-    if not apps:
+    if not apps and getattr(api, "job_token", False):
+        findings.append(Finding("-", "unregistered", "warning",
+                                "not checked: the pipeline's job token cannot list every repository of a project "
+                                "- set the secret variable COMPLIANCE_PAT (docs/compliance.md)"))
+    elif not apps:
         try:
             findings += audit_unregistered(api, registry, cfg)
         except ApiError as exc:
@@ -486,14 +496,24 @@ def render_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _secret(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    # an undefined pipeline variable stays literal: AZURE_DEVOPS_EXT_PAT=$(COMPLIANCE_PAT)
+    return "" if value.startswith("$(") else value
+
+
 def make_api(org: str) -> RestApi:
-    token = os.environ.get("SYSTEM_ACCESSTOKEN")
-    if token:
-        return RestApi(org, token, bearer=True)
-    pat = os.environ.get("AZURE_DEVOPS_EXT_PAT")
+    """A PAT (read-only service account) is preferred: the job token cannot see every repository."""
+    pat = _secret("AZURE_DEVOPS_EXT_PAT")
     if pat:
+        print("[compliance] authenticating with the PAT (AZURE_DEVOPS_EXT_PAT / COMPLIANCE_PAT)")
         return RestApi(org, pat, bearer=False)
-    raise SystemExit("set SYSTEM_ACCESSTOKEN (pipeline) or AZURE_DEVOPS_EXT_PAT (local)")
+    token = _secret("SYSTEM_ACCESSTOKEN")
+    if token:
+        print("[compliance] authenticating with the pipeline job token - results are limited, "
+              "set the secret variable COMPLIANCE_PAT (docs/compliance.md)")
+        return RestApi(org, token, bearer=True)
+    raise SystemExit("set AZURE_DEVOPS_EXT_PAT (PAT) or SYSTEM_ACCESSTOKEN (pipeline job token)")
 
 
 def main(argv: list[str] | None = None) -> int:

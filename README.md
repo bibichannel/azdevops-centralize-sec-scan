@@ -106,6 +106,7 @@ cisd-security/
 | Phát hành envelope (tag, nâng version) | [docs/releasing.md](docs/releasing.md) |
 | Vì sao thiết kế như vậy | [docs/design-decisions.md](docs/design-decisions.md) |
 | Windows, không có make | [docs/windows.md](docs/windows.md) |
+| Self-hosted agent | [docs/self-hosted-agents.md](docs/self-hosted-agents.md) |
 | Lỗi thường gặp | [docs/troubleshooting.md](docs/troubleshooting.md) |
 
 ## Bắt đầu nhanh

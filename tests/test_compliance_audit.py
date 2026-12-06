@@ -261,6 +261,23 @@ class TestUnregistered(AuditTestCase):
         self.assertEqual(report["counts"]["error"], 0)
 
 
+class TestJobToken(AuditTestCase):
+    def test_job_token_limits_are_explained(self):
+        self.api.job_token = True
+        self.api.repos["Proj"] = [r for r in self.api.repos["Proj"] if r["name"] == "docs"]
+        self.run_audit()
+        self.assertProblem("repository", "secret variable COMPLIANCE_PAT")
+        self.assertProblem("unregistered", "not checked", "warning")
+
+    def test_pat_preferred_and_undefined_variable_ignored(self):
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"AZURE_DEVOPS_EXT_PAT": "pat", "SYSTEM_ACCESSTOKEN": "job"}):
+            self.assertFalse(audit.make_api("https://dev.azure.com/acme").job_token)
+        with mock.patch.dict(os.environ, {"AZURE_DEVOPS_EXT_PAT": "$(COMPLIANCE_PAT)", "SYSTEM_ACCESSTOKEN": "job"}):
+            self.assertTrue(audit.make_api("https://dev.azure.com/acme").job_token)
+
+
 class TestConfig(unittest.TestCase):
     def test_repository_config_loads(self):
         cfg = audit.load_config(ROOT / "policies" / "compliance.yaml")

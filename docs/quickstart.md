@@ -23,6 +23,8 @@ apps:
     image: false
 ```
 
+**Self-hosted agent:** khối `agent:` trong file config (pool `ubuntu`, agent `ubuntu-01`). Xoá khối này để dùng Microsoft-hosted. Agent cần Docker, git, `python3` + `python3-venv`, `shellcheck`: xem [self-hosted-agents.md](self-hosted-agents.md). Với self-hosted, bạn không cần xin free grant ở mục 1.3.
+
 ## 2. Chạy
 
 ```bash
@@ -69,7 +71,7 @@ Cuối output là các link tới pipeline và PR. Project/repo mà script **t�
 Thử thêm:
 - Sửa `azure-pipelines.yml` của app qua PR: required reviewer xuất hiện.
 - Đặt `condition: always()` cho stage build rồi push code lỗi lên `main` qua PR: build vẫn không chạy.
-- Chạy `cisd-security-compliance`. Với quyền mặc định, audit có thể báo thiếu quyền đọc build/policy ở project `commercial-web-app`; cấp quyền theo [compliance.md](compliance.md).
+- Chạy `cisd-security-compliance` sau khi tạo secret variable `COMPLIANCE_PAT` (PAT chỉ đọc) cho pipeline đó. Thiếu biến này, audit chạy bằng job token và báo `repository ... not found` cho mọi app ([compliance.md](compliance.md#cài-đặt)).
 - Required template check trên environment `app-01-dev` (được tạo ở lần deploy đầu tiên): [required-template-check.md](required-template-check.md).
 
 ## 5. Dọn dẹp

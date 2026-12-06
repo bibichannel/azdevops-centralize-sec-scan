@@ -64,6 +64,8 @@ class TestTemplateFiles(unittest.TestCase):
                 with self.subTest(file=f.relative_to(ROOT).as_posix(), ref=ref):
                     if ref.endswith("@security"):          # app pipelines -> cisd-security root
                         target = ROOT / ref[: -len("@security")].lstrip("/")
+                    elif ref.startswith("/"):              # absolute = root of this repository
+                        target = ROOT / ref.lstrip("/")
                     else:
                         target = (f.parent / ref).resolve()
                     if "/errors/" in target.as_posix():
@@ -175,9 +177,31 @@ class TestModules(unittest.TestCase):
                 self.assertEqual(first_non_checkout.get("template"), "steps/resolve.yml")
                 self.assertIn("steps/resolve.yml", refs)
 
-    def test_pip_is_isolated(self):
-        text = (ROOT / "modules" / "steps" / "resolve.yml").read_text()
-        self.assertIn("pip install --isolated", text)
+    def test_python_setup_works_on_self_hosted_agents(self):
+        # UsePythonVersion@0 needs a hand-filled tool cache on self-hosted agents
+        for f in list((ROOT / "modules").rglob("*.yml")) + list((ROOT / "pipelines").glob("*.yml")):
+            with self.subTest(f.name):
+                code = "\n".join(line.split("#", 1)[0] for line in f.read_text().splitlines())
+                self.assertNotIn("UsePythonVersion", code)
+        resolve = yaml.safe_load((ROOT / "modules" / "steps" / "resolve.yml").read_text())["steps"]
+        self.assertEqual(resolve[0], {"template": "python.yml"})
+        for f in sorted((ROOT / "pipelines").glob("*.yml")):
+            steps = yaml.safe_load(f.read_text())["steps"]
+            with self.subTest(f.name):
+                self.assertIn("/modules/steps/python.yml", [st.get("template") for st in steps])
+        self.assertIn("pip install --isolated", (ROOT / "scripts" / "setup-python.sh").read_text())
+
+    def test_security_jobs_start_from_a_clean_workspace(self):
+        for job in ("source-scan-job.yml", "image-scan-job.yml"):
+            data = yaml.safe_load((ROOT / "modules" / job).read_text())["jobs"][0]
+            self.assertEqual(data["workspace"], {"clean": "all"}, job)
+
+    def test_module_pool_defaults_are_identical(self):
+        defaults = []
+        for rel in ("modules/source-scan-job.yml", "modules/image-scan-job.yml", "templates/security-scan.yml"):
+            params = yaml.safe_load((ROOT / rel).read_text())["parameters"]
+            defaults.append(next(x["default"] for x in params if x["name"] == "pool"))
+        self.assertTrue(all(d == defaults[0] for d in defaults), defaults)
 
 
 class TestGeneratedStubs(unittest.TestCase):

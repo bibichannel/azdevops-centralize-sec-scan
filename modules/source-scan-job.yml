@@ -23,8 +23,8 @@ parameters:
     type: string
     default: auto
     values: [auto, pr, ci, full]
-  - name: pool
-    type: object
+  - name: pool           # default = the agent pool of ALL security jobs (= defaults.pool in
+    type: object         # apps/registry.yaml, checked by `python tasks.py check`)
     default:
       vmImage: ubuntu-latest
   - name: timeoutInMinutes
@@ -36,6 +36,8 @@ jobs:
     displayName: Security scan - source
     pool: ${{ parameters.pool }}
     timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
+    workspace:
+      clean: all           # self-hosted agents keep _work between runs: never reuse old reports / images
     variables:
       - template: vars.yml
         parameters:

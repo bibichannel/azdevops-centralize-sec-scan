@@ -21,12 +21,9 @@ steps:
   - checkout: self
     fetchDepth: 1
 
-  - task: UsePythonVersion@0
-    inputs:
-      versionSpec: '3.12'
-
-  - bash: python -m pip install --isolated --disable-pip-version-check --quiet -r scripts/requirements.txt
-    displayName: Install dependencies
+  - template: /modules/steps/python.yml
+    parameters:
+      secDir: $(Build.SourcesDirectory)
 
   - bash: python tasks.py generate
     displayName: Generate apps/ and modules/generated/

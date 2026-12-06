@@ -29,12 +29,11 @@ extends:
             pool:
               vmImage: ubuntu-latest
             steps:
-              - task: UsePythonVersion@0
-                inputs:
-                  versionSpec: '3.12'
+              # plain python3 + venv: works on Microsoft-hosted and self-hosted agents
               - script: |
-                  pip install -r requirements.txt
-                  python -m pytest -q || echo "no tests yet"
+                  python3 -m venv .venv
+                  .venv/bin/python -m pip install -r requirements.txt
+                  .venv/bin/python -m unittest discover -s tests -v || echo "no tests yet"
                 displayName: Unit tests
 
           - job: image

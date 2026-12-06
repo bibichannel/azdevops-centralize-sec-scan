@@ -10,8 +10,9 @@
 #   - has no required reviewer on its pipeline file
 # and when a repository in an audited project is not registered at all.
 #
-# Permissions (docs/compliance.md): the build service of this project needs
-# Read on code, builds and policies of every audited project.
+# Credentials (docs/compliance.md): a read-only PAT in the secret variable
+# COMPLIANCE_PAT. The pipeline job token is only a fallback: it is limited to the
+# repositories this YAML references and, usually, to this project.
 # =============================================================================
 name: sec-compliance-$(Date:yyyyMMdd)$(Rev:.r)
 
@@ -32,16 +33,17 @@ steps:
   - checkout: self
     fetchDepth: 1
 
-  - task: UsePythonVersion@0
-    inputs:
-      versionSpec: '3.12'
-
-  - bash: python -m pip install --isolated --disable-pip-version-check --quiet -r scripts/requirements.txt
-    displayName: Install dependencies
+  - template: /modules/steps/python.yml
+    parameters:
+      secDir: $(Build.SourcesDirectory)
 
   - bash: python scripts/compliance_audit.py --org "$(System.CollectionUri)" --out "$(Build.ArtifactStagingDirectory)/compliance"
     displayName: Compliance audit
     env:
+      # Read-only PAT of a service account, stored as the SECRET variable COMPLIANCE_PAT
+      # of this pipeline (or a variable group). Without it the job token is used, which
+      # usually cannot see the app repositories (docs/compliance.md).
+      AZURE_DEVOPS_EXT_PAT: $(COMPLIANCE_PAT)
       SYSTEM_ACCESSTOKEN: $(System.AccessToken)
 
   - task: PublishPipelineArtifact@1
