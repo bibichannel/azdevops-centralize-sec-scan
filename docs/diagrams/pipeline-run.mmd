@@ -1,21 +1,18 @@
 flowchart LR
-    S1["`**security_source**
-    Gitleaks, Semgrep, Trivy`"]
-    B["`**buildStages**
-    team app`"]
-    S2["`**security_image**
-    Trivy image, SBOM`"]
-    D["`**deployStages**
-    team app`"]
-    X1["không build"]
-    X2["không deploy"]
-    S1 -- "pass" --> B -- "image + sha256" --> S2 -- "pass" --> D
-    S1 -. "fail" .-> X1
-    S2 -. "fail" .-> X2
+    S1["security_source<br/>Gitleaks · Semgrep · Trivy"]
+    B["buildStages<br/>team app"]
+    S2["security_image<br/>Trivy image · SBOM"]
+    D["deployStages<br/>team app"]
+    X1{{"Không build"}}
+    X2{{"Không deploy"}}
+    S1 -->|pass| B
+    B -->|image + sha256| S2
+    S2 -->|pass| D
+    S1 -.->|fail| X1
+    S2 -.->|fail| X2
+    classDef sec fill:#eef2ff,stroke:#6366f1,color:#1e1b4b
+    classDef app fill:#f0fdf4,stroke:#22c55e,color:#14532d
+    classDef stop fill:#fef2f2,stroke:#ef4444,color:#7f1d1d
     class S1,S2 sec
     class B,D app
     class X1,X2 stop
-    classDef sec fill:#eef2ff,stroke:#818cf8,stroke-width:1.5px,color:#1e1b4b
-    classDef app fill:#f0fdf4,stroke:#4ade80,stroke-width:1.5px,color:#14532d
-    classDef stop fill:#fef2f2,stroke:#f87171,stroke-width:1.5px,color:#7f1d1d
-    classDef plain fill:#ffffff,stroke:#d4d4d8,stroke-width:1.5px,color:#27272a
