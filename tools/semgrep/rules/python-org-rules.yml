@@ -3,7 +3,7 @@
 # Severity: ERROR -> HIGH (blocking), WARNING -> MEDIUM (warning), INFO -> LOW.
 # Test changes with:  semgrep --test tools/semgrep/rules
 rules:
-  - id: cisd.python.eval-exec-on-dynamic-input
+  - id: cicd.python.eval-exec-on-dynamic-input
     languages: [python]
     severity: ERROR
     message: >-
@@ -20,7 +20,7 @@ rules:
       cwe: "CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code"
       owner: security-team
 
-  - id: cisd.python.requests-without-timeout
+  - id: cicd.python.requests-without-timeout
     languages: [python]
     severity: WARNING
     message: >-

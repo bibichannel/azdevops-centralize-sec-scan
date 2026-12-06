@@ -31,10 +31,10 @@
   <rect x="40" y="47" width="203.62499999999997" height="28" rx="0" ry="0" fill="var(--_group-hdr)" stroke="var(--_node-stroke)" stroke-width="1" />
   <text x="52" y="61" font-size="12" font-weight="600" fill="var(--_text-sec)" dy="4.199999999999999">App repository · app team</text>
 </g>
-<g class="subgraph" data-id="SEC" data-label="cisd-security repository · Security team">
+<g class="subgraph" data-id="SEC" data-label="cicd-security repository · Security team">
   <rect x="404.081" y="40" width="528.212" height="127.80000000000001" rx="0" ry="0" fill="var(--_group-fill)" stroke="var(--_node-stroke)" stroke-width="1" />
   <rect x="404.081" y="40" width="528.212" height="28" rx="0" ry="0" fill="var(--_group-hdr)" stroke="var(--_node-stroke)" stroke-width="1" />
-  <text x="416.081" y="54" font-size="12" font-weight="600" fill="var(--_text-sec)" dy="4.199999999999999">cisd-security repository · Security team</text>
+  <text x="416.081" y="54" font-size="12" font-weight="600" fill="var(--_text-sec)" dy="4.199999999999999">cicd-security repository · Security team</text>
 </g>
 <polyline class="edge" data-from="P" data-to="T" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="extends @v2" points="227.62499999999997,117.9 420.081,117.9" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
 <polyline class="edge" data-from="T" data-to="C" data-style="dotted" data-arrow-start="false" data-arrow-end="true" data-label="loads on every run" points="588.001,117.9 766.157,117.9" fill="none" stroke="var(--_line)" stroke-width="1" stroke-dasharray="4 4" marker-end="url(#arrowhead)" />

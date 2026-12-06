@@ -24,7 +24,7 @@ resources:
   repositories:
     - repository: security            # KEEP this alias unchanged
       type: git
-      name: <project-security>/cisd-security
+      name: <project-security>/cicd-security
       ref: refs/tags/v2               # release published by the Security team
 
 extends:
@@ -73,7 +73,7 @@ At the end of the job that builds the image, add the `save-image` module and dec
     imageArtifact: image
 ```
 
-**The leading `/` in the path is required.** Your stages are expanded inside `templates/envelope.yml`, so a relative path is resolved from the `templates/` directory (error *File /templates/modules/steps/save-image.yml not found*). This rule applies to every cisd-security template you use inside `buildStages` / `deployStages`.
+**The leading `/` in the path is required.** Your stages are expanded inside `templates/envelope.yml`, so a relative path is resolved from the `templates/` directory (error *File /templates/modules/steps/save-image.yml not found*). This rule applies to every cicd-security template you use inside `buildStages` / `deployStages`.
 
 `save-image` runs `docker save` into `image.tar` with `image-metadata.json` (commit, sha256) and publishes it as a pipeline artifact. The `security_image` stage downloads that artifact, verifies the sha256, scans it with Trivy, generates an SBOM, then gates. No registry is needed.
 
@@ -97,7 +97,7 @@ If the Security team sets `image.required: true` for your app and the pipeline d
 |---|---|---|
 | Do not name a stage `security_source` / `security_image` | Reserved names | The run does not start, error `errors/stage-names-...-are-reserved.yml: File not found` |
 | `deployment:` jobs must be in `deployStages` | Deployment must wait for the image scan | The run does not start, error `errors/deployment-jobs-must-be-in-deployStages-not-buildStages.yml` |
-| cisd-security templates used inside a stage need an absolute path: `/modules/...@security` | Stages are expanded inside `templates/envelope.yml` | `File /templates/modules/... not found` |
+| cicd-security templates used inside a stage need an absolute path: `/modules/...@security` | Stages are expanded inside `templates/envelope.yml` | `File /templates/modules/... not found` |
 | `dependsOn` must be a **list** (`dependsOn: [build]`) | The envelope appends `security_source` to the list | Compile error |
 | A stage without `dependsOn` depends only on the security stages | The default "depends on the previous stage" no longer applies | Stages run in parallel. To run them in sequence, write `dependsOn` explicitly |
 

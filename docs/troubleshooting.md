@@ -1,7 +1,7 @@
 # Troubleshooting
 
 ### The PR shows "1 required check not yet run" and the build never runs
-- The pipeline YAML is not yet on the **default branch** of cisd-security. Merge it into `main`.
+- The pipeline YAML is not yet on the **default branch** of cicd-security. Merge it into `main`.
 - The pipeline has not been permitted to use the dev-01 resource: open the waiting run and click **Permit**.
 - The PR is a **Draft**: draft PRs do not trigger Build Validation.
 
@@ -18,7 +18,7 @@ Repo X's Build Validation points at repo Y's pipeline by mistake. Onboard X as a
 ### `cannot tell which branch of the application repo triggered this run`
 - The template reads the app's branch via `$[ resources.repositories.app.ref ]` (a runtime expression, in `modules/vars.yml`). The macro form `$(resources.repositories.app.ref)` is **not** substituted by Azure. If you write your own template, use `$[ ... ]`.
 - If the variable is still empty, the script picks the branch whose tip matches the checked-out commit. The error remains only when that commit is not the tip of any branch. This happens when you run manually and pick a specific commit under *Resources*: pick a branch instead of a commit.
-- Do not add a CI trigger for cisd-security itself. Keep `trigger: none` and use only `resources.repositories[].trigger`.
+- Do not add a CI trigger for cicd-security itself. Keep `trigger: none` and use only `resources.repositories[].trigger`.
 
 ### `sec-<app>-ci` does not run on push
 - Repository resource triggers only work with Azure Repos Git in the same organization.
@@ -51,10 +51,10 @@ The tool is enabled for the app but `policies/security-gates.yaml` has no `tools
 Someone edited `apps/registry.yaml` without running `python tasks.py generate`, or edited files in `apps/<app>/` by hand. Run `python tasks.py generate` and commit again.
 
 ### The `sec-<app>-pr` pipeline cannot be selected in Build Validation
-The pipeline is in a different project from the app repo, and Build Validation only lists pipelines of the same project. Create `sec-<app>-pr` separately in the app's project, pointing its YAML to cisd-security; `-full` (and `-ci`) stay in the cisd-security project (see `setup-azure-devops.md` section 10).
+The pipeline is in a different project from the app repo, and Build Validation only lists pipelines of the same project. Create `sec-<app>-pr` separately in the app's project, pointing its YAML to cicd-security; `-full` (and `-ci`) stay in the cicd-security project (see `setup-azure-devops.md` section 10).
 
-### `TF401019` / `repository ... does not exist or you do not have permissions` when checking out cisd-security
-The build service identity of the project holding the pipeline cannot read the other project or repo. It needs **both**: *View project-level information* on the other project (e.g. by adding it to the Readers group) and Read on the repo; repo permission alone still gives TF401019. The app pipeline and `sec-<app>-pr` (in the app project) need to read `cisd-security`; `-ci`/`-full` (in the security project) need to read the app repo. See `setup-azure-devops.md` sections 4 and 10.
+### `TF401019` / `repository ... does not exist or you do not have permissions` when checking out cicd-security
+The build service identity of the project holding the pipeline cannot read the other project or repo. It needs **both**: *View project-level information* on the other project (e.g. by adding it to the Readers group) and Read on the repo; repo permission alone still gives TF401019. The app pipeline and `sec-<app>-pr` (in the app project) need to read `cicd-security`; `-ci`/`-full` (in the security project) need to read the app repo. See `setup-azure-devops.md` sections 4 and 10.
 
 ## Envelope (app pipelines)
 
@@ -65,12 +65,12 @@ The envelope rejected your stages; the file name is the reason:
 See [for-app-teams.md](for-app-teams.md#3-rules-for-your-stages).
 
 ### `The 'buildStages' parameter is not a valid StageList` ... `File /templates/modules/... not found`
-A cisd-security template is referenced inside `buildStages` / `deployStages` with a relative path. Stages are expanded inside `templates/envelope.yml`, so Azure resolves the path from `templates/`. Use an absolute path: `- template: /modules/steps/save-image.yml@security`.
+A cicd-security template is referenced inside `buildStages` / `deployStages` with a relative path. Stages are expanded inside `templates/envelope.yml`, so Azure resolves the path from `templates/`. Use an absolute path: `- template: /modules/steps/save-image.yml@security`.
 
 ### `Expected a sequence` / compile error on `dependsOn`
 `dependsOn` in `buildStages` / `deployStages` must be a list: `dependsOn: [build]`, not `dependsOn: build`.
 
-### `application 'x' is not registered in cisd-security apps/registry.yaml`
+### `application 'x' is not registered in cicd-security apps/registry.yaml`
 `appName` is misspelled or the app has not been onboarded. Contact the Security team.
 
 ### `this pipeline scans repository 'a/b' but appName 'x' is registered for 'c/d'`
@@ -83,7 +83,7 @@ The registry sets `image.required: true` for the app. Add `/modules/steps/save-i
 The image artifact was modified or republished after `save-image`. Publish the artifact only with the `save-image` module.
 
 ### `could not fetch refs/heads/main of the security repository - using the configuration of the pinned release`
-The app project's build service could not fetch `main` of cisd-security (usually a permission issue). The job still runs with the configuration shipped with the tag, so new exceptions/switches do not apply yet. Grant **Read** on cisd-security to `<app project> Build Service (<org>)`.
+The app project's build service could not fetch `main` of cicd-security (usually a permission issue). The job still runs with the configuration shipped with the tag, so new exceptions/switches do not apply yet. Grant **Read** on cicd-security to `<app project> Build Service (<org>)`.
 
 ### `... has schema version N, this envelope release supports M`
 The configuration on `main` has moved to a new schema that the release the app pins does not understand. The job uses the release's configuration (warning). Move the app's `ref` to the new release ([releasing.md](releasing.md)).
@@ -91,5 +91,5 @@ The configuration on `main` has moved to a new schema that the release the app p
 ### `unknown tool 'x'` when the app uses an old tag
 The registry on `main` enables a tool the app's release does not have. Bump the app's `ref`, or enable the tool only for apps on the new release.
 
-### `CISD_SETTINGS_FILE is not set`
+### `CICD_SETTINGS_FILE is not set`
 A scan script ran without the preceding resolve step. This only happens when modules are assembled differently from the envelope. Always use `modules/source-scan-job.yml` / `image-scan-job.yml`.

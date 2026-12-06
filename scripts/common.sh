@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared helpers for the cisd-security scan scripts. Source it, do not execute it.
+# Shared helpers for the cicd-security scan scripts. Source it, do not execute it.
 
 in_azure() { [[ "${TF_BUILD:-}" == "True" || "${TF_BUILD:-}" == "true" ]]; }
 
@@ -89,9 +89,9 @@ docker_run() {
 # calling pipeline are overwritten. Mandatory on Azure, optional locally.
 load_scan_settings() {
   local file
-  file="$(val "${CISD_SETTINGS_FILE:-}")"
+  file="$(val "${CICD_SETTINGS_FILE:-}")"
   if [[ -z "$file" ]]; then
-    if in_azure; then die "CISD_SETTINGS_FILE is not set - the resolve step (modules/steps/resolve.yml) must run first"; fi
+    if in_azure; then die "CICD_SETTINGS_FILE is not set - the resolve step (modules/steps/resolve.yml) must run first"; fi
     return 0
   fi
   [[ -f "$file" ]] || die "scan settings file not found: $file"

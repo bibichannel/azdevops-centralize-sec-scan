@@ -61,7 +61,7 @@ Results the tool itself marks as suppressed (e.g. by an inline comment) are stil
        warn_on: [MEDIUM]
    ```
    A tool without a policy is **not allowed to run**: the gate reports an error, and `python tasks.py check` fails too.
-3. Run `python tasks.py generate && python tasks.py check && python tasks.py test` (generate adds the tool's step to `modules/generated/`), then open a PR in cisd-security.
+3. Run `python tasks.py generate && python tasks.py check && python tasks.py test` (generate adds the tool's step to `modules/generated/`), then open a PR in cicd-security.
 4. Release a new envelope (the tool's step lives in the template, see [docs/releasing.md](../docs/releasing.md)).
 5. Enable the tool for apps already on the new release, via `extra_tools: [hadolint]`.
 6. For a safe rollout, add an `action: audit` switch for the tool in `policies/switches.yaml` for a few days, or set `warn_on` first.

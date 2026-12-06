@@ -65,7 +65,7 @@ if [[ -z "$PY" ]]; then
 fi
 
 base="$(val "${AGENT_TEMPDIRECTORY:-}")"
-VENV="${base:-${TMPDIR:-/tmp}}/cisd-venv"
+VENV="${base:-${TMPDIR:-/tmp}}/cicd-venv"
 rm -rf "$VENV"
 "$PY" -m venv "$VENV" || die "creating a virtual environment with $PY failed - install python3-venv"
 # --isolated: ignore PIP_* variables / pip.conf a calling pipeline could set

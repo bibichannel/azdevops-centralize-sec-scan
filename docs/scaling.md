@@ -29,7 +29,7 @@ python tasks.py check
 
 **Step 3 — (optional) soft rollout:** `policies/repos/dev-05.yaml` with `enforcement: {pr: audit, ci: audit}` for 1–2 weeks so the team can clear its backlog.
 
-**Step 4 — PR into cisd-security** → `selftest` → 2 reviewers → merge. The registry and policies take effect immediately (read from `main`).
+**Step 4 — PR into cicd-security** → `selftest` → 2 reviewers → merge. The registry and policies take effect immediately (read from `main`).
 
 **Step 5 — onboard on Azure DevOps:**
 

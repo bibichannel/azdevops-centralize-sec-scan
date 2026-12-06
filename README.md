@@ -1,4 +1,4 @@
-# cisd-security: security scanning for Azure DevOps pipelines
+# cicd-security: security scanning for Azure DevOps pipelines
 
 The Security team owns this repository. It contains the pipeline templates that scan application code and container images, the gate that decides whether a run may continue, and the checks that confirm every application pipeline uses them.
 
@@ -10,7 +10,7 @@ Application teams keep their own build and deployment. Their `azure-pipelines.ym
 
 ![The app pipeline extends the envelope pinned by tag; the envelope loads the registry and policies from main](docs/diagrams/ownership.svg)
 
-An application pipeline passes one value, `appName`. Everything else comes from cisd-security, in two parts that are versioned differently:
+An application pipeline passes one value, `appName`. Everything else comes from cicd-security, in two parts that are versioned differently:
 
 - Templates, modules, scripts and scanner definitions are pinned by tag (for example `v2`). A change on `main` reaches an app only after the app moves to a newer tag.
 - The registry and policies (tools, thresholds, exceptions, kill switches) are read from `main` on every run. A new exception or kill switch applies on the next run, with no change in the app repo.
@@ -50,7 +50,7 @@ The envelope protects only the pipelines that use it, and an app team can edit i
 ## Directory layout
 
 ```
-cisd-security/
+cicd-security/
 ├── templates/
 │   ├── envelope.yml               # template every app pipeline must extend
 │   └── security-scan.yml          # template for the Security-owned pipelines (pr / full / ci)
@@ -140,7 +140,7 @@ Other reference pages: [policies/repos/README.md](policies/repos/README.md) (per
 To try it, run `python scripts/quickstart_azure.py --apply`. It sets everything up on a test organization using only a PAT ([docs/quickstart.md](docs/quickstart.md)). For a production rollout:
 
 1. Edit `security.project` and the `apps` list in `apps/registry.yaml`, then run `python tasks.py generate && python tasks.py check`.
-2. Push to Azure Repos as `cisd-security` with `main` as the default branch, and create the tag `v2` (see [releasing.md](docs/releasing.md)).
+2. Push to Azure Repos as `cicd-security` with `main` as the default branch, and create the tag `v2` (see [releasing.md](docs/releasing.md)).
 3. Onboard each app with `python scripts/onboard_azure.py --org https://dev.azure.com/<org> --app dev-01 --pipeline-reviewers <security group email>`. This only shows what would change; add `--apply` to make the changes.
 4. The app team commits `apps/<app>/app-pipeline.yml` as `azure-pipelines.yml` at the root of its repo and replaces the build and deploy stages.
 5. Add the Required template check to environments and service connections with `python scripts/configure_checks.py ...` ([guide](docs/required-template-check.md)).

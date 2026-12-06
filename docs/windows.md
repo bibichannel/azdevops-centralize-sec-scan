@@ -1,4 +1,4 @@
-# Working with cisd-security on Windows
+# Working with cicd-security on Windows
 
 The repo does not need `make`. Every task runs through `tasks.py` with Python:
 
@@ -35,13 +35,13 @@ On Windows, `py tasks.py test` runs the gate and generator tests. Tests that nee
 
 ## Option 2: Python cannot be installed, run the generator on Azure
 
-1. Create the pipeline `cisd-security-generate` from `/pipelines/generate.yml`. This is needed only once.
+1. Create the pipeline `cicd-security-generate` from `/pipelines/generate.yml`. This is needed only once.
 2. Edit `apps/registry.yaml` on a branch (you can edit it directly in the Azure Repos or GitHub web UI), then push.
-3. Run `cisd-security-generate` manually on that branch.
+3. Run `cicd-security-generate` manually on that branch.
 4. Download the `generated-apps` artifact. Copy its `apps/` and `modules/generated/` directories over the repo, or run `git apply generated.patch`.
 5. Commit and push. The `selftest` pipeline confirms everything is in sync.
 
-This pipeline does not push code, so the build service does not need write access to cisd-security.
+This pipeline does not push code, so the build service does not need write access to cicd-security.
 
 ## Notes when committing from Windows
 

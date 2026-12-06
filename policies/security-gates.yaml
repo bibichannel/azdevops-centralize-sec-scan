@@ -1,6 +1,6 @@
 # =============================================================================
 # Security gate policy - owned by the Security / DevSecOps team.
-# Changes to this file must go through a PR on cisd-security with security approval.
+# Changes to this file must go through a PR on cicd-security with security approval.
 #
 # Every finding is normalised to one severity scale:
 #   CRITICAL > HIGH > MEDIUM > LOW > INFO > UNKNOWN

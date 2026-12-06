@@ -1,6 +1,6 @@
 # Releasing the envelope
 
-App pipelines pin the envelope by **tag** (`ref: refs/tags/v2`), not by `main`. That way a change on `main` of cisd-security cannot break every team's pipeline at once, and the checks know exactly which versions are allowed.
+App pipelines pin the envelope by **tag** (`ref: refs/tags/v2`), not by `main`. That way a change on `main` of cicd-security cannot break every team's pipeline at once, and the checks know exactly which versions are allowed.
 
 ## What follows the tag, what applies immediately
 
@@ -10,7 +10,7 @@ App pipelines pin the envelope by **tag** (`ref: refs/tags/v2`), not by `main`. 
 | `apps/registry.yaml`, `policies/` (tools on/off, settings, thresholds, exceptions, kill switches) | **On the next run** after merging into `main` |
 | `apps/<app>/security-*.yml` (security-owned pipelines) | Right after merging into `main` |
 
-How it works: the security job checks out cisd-security at the tag the app pins (code), then `scripts/load-config.sh` fetches **only** `apps/registry.yaml` and `policies/` from `main` (variable `CISD_CONFIG_REF`). That way a new exception or kill switch takes effect immediately, without waiting for teams to change their tag.
+How it works: the security job checks out cicd-security at the tag the app pins (code), then `scripts/load-config.sh` fetches **only** `apps/registry.yaml` and `policies/` from `main` (variable `CICD_CONFIG_REF`). That way a new exception or kill switch takes effect immediately, without waiting for teams to change their tag.
 
 Consequences to keep in mind:
 - **Do not change the configuration schema without a new release.** If `registry.yaml` or `security-gates.yaml` on `main` has a `version` an old release does not understand, `resolve_app.py` uses the configuration shipped with that release (with a warning) instead of breaking every pipeline. New exceptions/switches then do not apply to apps still on the old tag.
@@ -19,10 +19,10 @@ Consequences to keep in mind:
 
 ## Releasing a new version
 
-1. PR into `main` → `selftest` passes → **2 reviewers** from the Security team approve (branch policy, see [setup-azure-devops.md](setup-azure-devops.md#6-protect-cisd-security-itself)).
-2. Bump `VERSION` and `CISD_ENVELOPE_VERSION` in `templates/envelope.yml` (a test checks that the two match).
+1. PR into `main` → `selftest` passes → **2 reviewers** from the Security team approve (branch policy, see [setup-azure-devops.md](setup-azure-devops.md#6-protect-cicd-security-itself)).
+2. Bump `VERSION` and `CICD_ENVELOPE_VERSION` in `templates/envelope.yml` (a test checks that the two match).
 3. Try it with one app: create a temporary pipeline pointing to `ref: refs/heads/<branch>` or a trial tag `v3-rc1`.
-4. Create the tag: `git tag v3 && git push origin v3`. Only the Security team may create tags (**Repos → cisd-security → Security → Create tag**).
+4. Create the tag: `git tag v3 && git push origin v3`. Only the Security team may create tags (**Repos → cicd-security → Security → Create tag**).
 5. Add to `policies/compliance.yaml`: `allowed_envelope_refs: [refs/tags/v2, refs/tags/v3]`, `allowed_envelope_versions: ["2.0.0", "3.0.0"]`.
 6. Add a second required template (`refs/tags/v3`) to the environments / service connections.
 7. Update `security.envelope_ref` in the registry → `python tasks.py generate` so new starters point to `v3`; tell the teams to change their `ref`.

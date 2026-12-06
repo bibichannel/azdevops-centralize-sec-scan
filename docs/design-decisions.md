@@ -123,8 +123,8 @@ The first model (Security owns the whole pr/ci/full pipelines of every app) coul
 ## ADR-6: Configuration is resolved at run time, from `main`
 
 The app pipeline passes only `appName`. The first step of every security job (`modules/steps/resolve.yml`):
-1. `load-config.sh` takes `apps/registry.yaml` + `policies/` from `main` of cisd-security, while the code (templates, scripts, tools) is the version at the tag the app pins.
-2. `resolve_app.py` checks `appName` against the URL of the running repo, selects the tools (except tools switched `off`), the mode (pr/ci from `Build.Reason`), and writes **every** setting the scanners read into one file (`CISD_SETTINGS_FILE`). The scan scripts reload this file right before running, so variables injected from the app pipeline are overwritten.
+1. `load-config.sh` takes `apps/registry.yaml` + `policies/` from `main` of cicd-security, while the code (templates, scripts, tools) is the version at the tag the app pins.
+2. `resolve_app.py` checks `appName` against the URL of the running repo, selects the tools (except tools switched `off`), the mode (pr/ci from `Build.Reason`), and writes **every** setting the scanners read into one file (`CICD_SETTINGS_FILE`). The scan scripts reload this file right before running, so variables injected from the app pipeline are overwritten.
 
 Why: an exception, a kill switch or a stricter policy must take effect on the next run; it cannot wait for dozens of teams to change their tag. Conversely, logic changes (templates, scripts) follow the tag so they cannot break every pipeline at once. The configuration has a `version`; an old release that meets a new schema uses its own configuration (with a warning) instead of failing every pipeline ([releasing.md](releasing.md)).
 

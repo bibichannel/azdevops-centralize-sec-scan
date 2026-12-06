@@ -50,7 +50,7 @@ The script is **idempotent**: if it fails halfway, fix the problem and run it ag
 | 1. Projects, repos | Creates `commercial-web-app`, `app-01`, `app-02`… if they do not exist |
 | 2. Security repo | Pushes this repo to `main` (registry and compliance rewritten for `app-01`, `app-02`; generated files regenerated), tag `v2` |
 | 3. App repos | Pushes a clean sample app (`examples/quickstart-app`) + an `azure-pipelines.yml` that extends the envelope. `app-01` has a Dockerfile, builds an image, uses `save-image` and has a demo deploy stage |
-| 4. Pipelines | `sec-app-01-pr` (project `commercial-web-app`), `sec-app-02-pr`, `sec-*-full`, `cisd-security-selftest`, `cisd-security-compliance` (project `security-centralization`), pipelines `app-01`, `app-02` |
+| 4. Pipelines | `sec-app-01-pr` (project `commercial-web-app`), `sec-app-02-pr`, `sec-*-full`, `cicd-security-selftest`, `cicd-security-compliance` (project `security-centralization`), pipelines `app-01`, `app-02` |
 | 5. Permissions | Each project's build service gets **Read** on the other project's repo (cross-project); pipelines are authorized to use the repos, so there is no need to click *Permit* |
 | 6. Branch policies | `main` of each app: Build Validation **Required** `sec-<app>-pr` + a required reviewer (you) on `/azure-pipelines.yml` |
 | 7. Test PRs | Branch `test/security-gate` contains intentionally vulnerable code (`examples/dev-01-smoke` + a **fake** GitHub token), one PR per app |
@@ -66,12 +66,12 @@ The output ends with links to the pipelines and PRs. Projects/repos the script *
 | Run of `app-01` on `main` | `Security - source` passes → `Build and test` → `Security - image` (Trivy image + SBOM) → `Deploy (demo)` |
 | Run of `app-02` | `Security - source` passes → build → `Security - image`: "no image to scan" |
 | `sec-*-full` | Passes (clean code, whole history scanned) |
-| `cisd-security-selftest` | Passes |
+| `cicd-security-selftest` | Passes |
 
 More things to try:
 - Change an app's `azure-pipelines.yml` through a PR: the required reviewer appears.
 - Set `condition: always()` on the build stage, then push vulnerable code to `main` through a PR: the build still does not run.
-- Run `cisd-security-compliance` after creating the secret variable `COMPLIANCE_PAT` (a read-only PAT) for that pipeline. Without it, the audit runs with the job token and reports `repository ... not found` for every app ([compliance.md](compliance.md#setup)).
+- Run `cicd-security-compliance` after creating the secret variable `COMPLIANCE_PAT` (a read-only PAT) for that pipeline. Without it, the audit runs with the job token and reports `repository ... not found` for every app ([compliance.md](compliance.md#setup)).
 - The Required template check on the environment `app-01-dev` (created by the first deployment): [required-template-check.md](required-template-check.md).
 
 ## 5. Cleanup

@@ -386,7 +386,7 @@ class TestFlow(unittest.TestCase):
         self.assertEqual(where["sec-app-01-full"][0], "security-centralization")
         self.assertEqual(where["app-01"], ("commercial-web-app", "app-01", "/azure-pipelines.yml"))
         self.assertEqual(where["app-02"][0], "security-centralization")
-        self.assertIn("cisd-security-selftest", where)
+        self.assertIn("cicd-security-selftest", where)
         self.assertEqual(len(self.fake.defs), 8)
 
     def test_permissions(self):

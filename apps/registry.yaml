@@ -1,6 +1,6 @@
 # =============================================================================
 # Application registry - the single source of truth for which repositories are
-# scanned and how. Owned by the Security team (changes via PR on cisd-security).
+# scanned and how. Owned by the Security team (changes via PR on cicd-security).
 #
 # It is read at RUN time by every security job (scripts/resolve_app.py): tools,
 # settings and the image requirement below apply on the next run, without any
@@ -11,15 +11,15 @@
 # Onboard a new app in Azure DevOps: scripts/onboard_azure.py (docs/setup-azure-devops.md).
 #
 # security:            where the envelope lives, used in the generated starter pipelines
-#   project            Azure DevOps project of the cisd-security repository
-#   repository         repository name (default cisd-security)
+#   project            Azure DevOps project of the cicd-security repository
+#   repository         repository name (default cicd-security)
 #   envelope_ref       release app pipelines pin (refs/tags/vN), see docs/releasing.md
 #
 # Per-app keys (all optional except name; defaults come from `defaults`):
 #   name            id used for file names, policy overrides, exceptions, switches and
 #                   the `appName` parameter of the app's pipeline
 #   repository      Azure Repos name (default: name)
-#   project         Azure DevOps project of the repository (may differ from cisd-security's)
+#   project         Azure DevOps project of the repository (may differ from cicd-security's)
 #   default_branch  protected branch, target of PRs
 #   pipeline        envelope  the app has its own azure-pipelines.yml extending
 #                             templates/envelope.yml (default; starter generated in
@@ -47,8 +47,8 @@
 version: 2
 
 security:
-  project: dev-01                      # project that holds the cisd-security repository
-  repository: cisd-security
+  project: dev-01                      # project that holds the cicd-security repository
+  repository: cicd-security
   envelope_ref: refs/tags/v2
 
 defaults:

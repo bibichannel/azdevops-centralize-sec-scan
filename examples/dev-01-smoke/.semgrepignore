@@ -1,2 +1,2 @@
-# Attempt to disable SAST from the application repo - must be ignored by cisd-security.
+# Attempt to disable SAST from the application repo - must be ignored by cicd-security.
 *

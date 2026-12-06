@@ -7,7 +7,7 @@ With this model, attach the check to:
 - **Environments** used for deployment (`dev-01-prod`, `dev-01-dev`, …)
 - **Service connections** used to deploy or push images (Azure Resource Manager, Kubernetes, container registry)
 
-The check requires: repository `<security project>/cisd-security`, ref `refs/tags/v2`, path `templates/envelope.yml`.
+The check requires: repository `<security project>/cicd-security`, ref `refs/tags/v2`, path `templates/envelope.yml`.
 
 ## Limitations
 
@@ -22,7 +22,7 @@ The check requires: repository `<security project>/cisd-security`, ref `refs/tag
 | Field | Value |
 |---|---|
 | Repository type | Azure Repos |
-| Repository | `<security project>/cisd-security` |
+| Repository | `<security project>/cicd-security` |
 | Ref | `refs/tags/v2` |
 | Path to required template | `templates/envelope.yml` |
 
@@ -63,7 +63,7 @@ resource "azuredevops_check_required_template" "envelope_prod" {
 
   required_template {
     repository_type = "azuregit"
-    repository_name = "<security project>/cisd-security"
+    repository_name = "<security project>/cicd-security"
     repository_ref  = "refs/tags/v2"
     template_path   = "templates/envelope.yml"
   }

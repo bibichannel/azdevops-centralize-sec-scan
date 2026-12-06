@@ -12,7 +12,7 @@ The gate maps every finding onto a single scale `CRITICAL > HIGH > MEDIUM > LOW 
 
 SARIF tools (e.g. Checkov) use `security-severity` (a CVSS score): ≥9 is CRITICAL, ≥7 is HIGH, ≥4 is MEDIUM, >0 is LOW. Without that score, `level` is used: `error` is HIGH, `warning` is MEDIUM, `note` is LOW.
 
-**Every running tool must have an entry** in `policies/security-gates.yaml`, otherwise the gate fails closed. Thresholds can be overridden per app in `policies/repos/<app>.yaml`. Policies, exceptions and switches are all read from `main` of cisd-security on every run.
+**Every running tool must have an entry** in `policies/security-gates.yaml`, otherwise the gate fails closed. Thresholds can be overridden per app in `policies/repos/<app>.yaml`. Policies, exceptions and switches are all read from `main` of cicd-security on every run.
 
 Each tool in `policies/security-gates.yaml` has:
 
@@ -51,7 +51,7 @@ Trivy has no diff-aware mode: if `main` has a CRITICAL CVE, every PR is blocked 
 
 1. The developer opens the failed run → artifact `security-reports-N` → `gate-result.json`, and finds the finding to except (fields `fingerprints`, `rule_id`).
 2. The developer creates a ticket describing the reason (false positive, accepted risk, fix plan).
-3. The Security team opens a PR in cisd-security: an exception for a single app goes in `policies/exceptions/<app>.yaml` (automatically limited to that app), a shared exception goes in `policies/exceptions.yaml`:
+3. The Security team opens a PR in cicd-security: an exception for a single app goes in `policies/exceptions/<app>.yaml` (automatically limited to that app), a shared exception goes in `policies/exceptions.yaml`:
 
 ```yaml
 exceptions:
@@ -114,14 +114,14 @@ switches:
 |---|---|
 | Adding `.gitleaksignore`, `.semgrepignore`, `.trivyignore` to the app repo | `prepare-target.sh` deletes the files declared in `TOOL_SUPPRESSION_FILES` of each enabled tool in a local commit (never pushed) before scanning, logs a warning, and lists them in the summary |
 | `gitleaks:allow` / `# nosemgrep` comments | Ignored (`--ignore-gitleaks-allow`, `--disable-nosem`). Can be re-enabled with the setting `ALLOW_INLINE_SUPPRESSIONS: true` |
-| Adding a custom `.gitleaks.toml` / `trivy.yaml` / `.checkov.yaml` to the app repo | The pipeline always passes `--config` pointing to `tools/<tool>/` in cisd-security, and these files are also in `TOOL_SUPPRESSION_FILES` |
+| Adding a custom `.gitleaks.toml` / `trivy.yaml` / `.checkov.yaml` to the app repo | The pipeline always passes `--config` pointing to `tools/<tool>/` in cicd-security, and these files are also in `TOOL_SUPPRESSION_FILES` |
 | Deleting manifest files so Trivy "sees nothing" | Fails if no manifest or lock file is found (`TRIVY_REQUIRE_MANIFEST: true`) |
 | Making a scanner crash or time out | The gate fails closed (`<tool>.status` ≠ 0 or a missing report) |
 | Removing the security stages from the app pipeline | The envelope always adds them; a pipeline that does not extend the envelope cannot pass the Required template check, and the compliance audit reports an error |
 | `condition: always()` or `dependsOn: []` on a build/deploy stage | The envelope adds `security_source` (and `security_image` for deploy) to `dependsOn` and wraps `condition` with `succeeded(...)` |
 | Putting a `deployment` job in `buildStages` to deploy before the image scan | The envelope stops the run at compile time; a deployment hidden in a job template is detected by the compliance audit in the expanded YAML |
 | Passing another app's `appName` (one in audit mode) | `resolve_app.py` checks the URL of the running repo against the registry and fails on a mismatch |
-| Setting pipeline variables `ALLOW_INLINE_SUPPRESSIONS=true`, `TRIVY_CACHE_DIR=<fake DB>`, `SEMGREP_RULESETS=...` | Every setting the scanners read is reloaded from the registry (`CISD_SETTINGS_FILE`) right before scanning, overwriting injected values |
+| Setting pipeline variables `ALLOW_INLINE_SUPPRESSIONS=true`, `TRIVY_CACHE_DIR=<fake DB>`, `SEMGREP_RULESETS=...` | Every setting the scanners read is reloaded from the registry (`CICD_SETTINGS_FILE`) right before scanning, overwriting injected values |
 | Setting `BASH_ENV`, `LD_PRELOAD`, `PYTHONPATH`, `DOCKER_HOST`, `PIP_INDEX_URL`, `PATH` | The module's job-level variables override them with empty values; `pip install --isolated` ignores `PIP_*`; `common.sh` drops `PATH` entries pointing into the app checkout |
 | Pointing the `security` alias to a fake repo containing `templates/envelope.yml` | The Required template check verifies repo + ref + path; the compliance audit checks the resource's repo name |
 | Pinning an old envelope or `refs/heads/<branch>` | Compliance audit (`allowed_envelope_refs`) and the Required template check (ref) |
@@ -129,7 +129,7 @@ switches:
 | Editing `azure-pipelines.yml` | Required reviewer (Security) on that path; the audit lists every commit that changes the file |
 | Deploying an image different from the scanned one | `save-image` records the sha256; deploying the scanned artifact itself (`docker load`) is recommended |
 | Pointing another repo's Build Validation at the PR pipeline | `prepare-target.sh` compares the PR's project + repo with the checked-out repo |
-| Changing YAML/policies in cisd-security | Branch policy, 2 Security reviewers, `selftest`, repo/pipeline permissions (see setup, section 6) |
+| Changing YAML/policies in cicd-security | Branch policy, 2 Security reviewers, `selftest`, repo/pipeline permissions (see setup, section 6) |
 | Pushing directly to the app's `main` | The branch policy on `main` blocks it |
 
 **The real limit:** the envelope runs in a pipeline the app team can edit, so it is not a sandbox against someone who deliberately tries to break it and has project admin rights. The final guarantee is the layers the app team cannot change: the security-owned PR gate, the required reviewer, the Required template check and the daily compliance audit. A Project Administrator of the app project can always delete branch policies; limit how many people have this right and monitor the Auditing log.

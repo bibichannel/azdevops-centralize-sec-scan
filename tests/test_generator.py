@@ -31,7 +31,7 @@ BASE = """
 version: 2
 security:
   project: Sec
-  repository: cisd-security
+  repository: cicd-security
   envelope_ref: refs/tags/v2
 defaults:
   project: Proj
@@ -150,7 +150,7 @@ class TestRender(unittest.TestCase):
     def test_stub_extends_the_pinned_envelope(self):
         stub = yaml.safe_load(gen.render_stub(self.envelope, self.security))
         repo = stub["resources"]["repositories"][0]
-        self.assertEqual((repo["repository"], repo["name"], repo["ref"]), ("security", "Sec/cisd-security", "refs/tags/v2"))
+        self.assertEqual((repo["repository"], repo["name"], repo["ref"]), ("security", "Sec/cicd-security", "refs/tags/v2"))
         self.assertEqual(stub["extends"]["template"], "templates/envelope.yml@security")
         params = stub["extends"]["parameters"]
         self.assertEqual(params["appName"], "dev-05")

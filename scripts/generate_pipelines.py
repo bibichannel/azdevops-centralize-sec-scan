@@ -54,7 +54,7 @@ RESERVED_SETTINGS = {
     "DOCKER_CONFIG", "DOCKER_CONTEXT", "IMAGE_DIR", "IMAGE_TAR", "IMAGE_REQUIRED",
 }
 RESERVED_PREFIXES = ("SCAN_", "TOOL_", "BUILD_", "SYSTEM_", "AGENT_", "PR_", "APP_", "RESOURCES_",
-                     "PYTHON", "PIP_", "GIT_", "CISD_")
+                     "PYTHON", "PIP_", "GIT_", "CICD_")
 APP_KEYS = {"name", "repository", "project", "default_branch", "pipeline", "ci_branches", "tools",
             "extra_tools", "pool", "timeout_minutes", "full_scan_cron", "settings", "image"}
 IMAGE_KEYS = {"required", "tools"}
@@ -205,7 +205,7 @@ def _load_security(raw: Any) -> SecurityRepo:
     if unknown:
         raise RegistryError(f"security: unknown key(s) {sorted(unknown)}")
     project = str(raw.get("project") or "")
-    repository = str(raw.get("repository") or "cisd-security")
+    repository = str(raw.get("repository") or "cicd-security")
     ref = str(raw.get("envelope_ref") or "")
     if not project:
         raise RegistryError("security.project is required (Azure DevOps project of the security repo)")
@@ -408,7 +408,7 @@ def render_stub(app: App, security: SecurityRepo) -> str:
             f"Starter pipeline for {app.name}: copy it to the ROOT of the {app.repo_path}",
             "repository as azure-pipelines.yml, then replace the example stages with your own.",
             "",
-            "The security stages (scan + gate) are injected by cisd-security/templates/envelope.yml.",
+            "The security stages (scan + gate) are injected by cicd-security/templates/envelope.yml.",
             "Keep `extends`, `appName` and the `security` resource exactly as they are: changes",
             "to this file require Security team approval, and deployments to protected",
             "environments are refused for pipelines that do not extend the envelope.",

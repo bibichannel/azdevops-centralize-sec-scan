@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import configure_checks as cc  # noqa: E402
 import generate_pipelines as gen  # noqa: E402
 
-TEMPLATE = cc.required_template(gen.SecurityRepo("Sec", "cisd-security", "refs/tags/v2"), "refs/tags/v2")
+TEMPLATE = cc.required_template(gen.SecurityRepo("Sec", "cicd-security", "refs/tags/v2"), "refs/tags/v2")
 
 
 class FakeChecksApi:
@@ -49,7 +49,7 @@ class TestConfigureChecks(unittest.TestCase):
         self.assertIn("environment 'prod' (id 5): would create", text)
         self.assertIn("environment 'dev': required template check already present", text)
         self.assertIn('"templatePath": "templates/envelope.yml"', text)
-        self.assertIn('"repositoryName": "Sec/cisd-security"', text)
+        self.assertIn('"repositoryName": "Sec/cicd-security"', text)
 
     def test_apply(self):
         self.assertEqual(self.run_configure(apply=True), 0)

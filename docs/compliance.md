@@ -25,9 +25,9 @@ Output: `compliance-report.md` (run summary) and `compliance-report.json` (machi
 
 ```yaml
 projects: [dev-01, dev-02]                 # every repo in these projects must be registered
-ignore_repos: [dev-01/cisd-security]       # repos intentionally not scanned
+ignore_repos: [dev-01/cicd-security]       # repos intentionally not scanned
 allowed_envelope_refs: [refs/tags/v2]      # releases apps may pin
-allowed_envelope_versions: ["2.0.0"]       # CISD_ENVELOPE_VERSION accepted in the expanded YAML
+allowed_envelope_versions: ["2.0.0"]       # CICD_ENVELOPE_VERSION accepted in the expanded YAML
 pipeline_path: /azure-pipelines.yml
 max_days_since_last_run: 14
 ```
@@ -36,14 +36,14 @@ When you release a new envelope, add the new ref/version to both lists; when the
 
 ## Setup
 
-1. Create the pipeline `cisd-security-compliance` from `/pipelines/compliance-audit.yml` in the cisd-security project.
+1. Create the pipeline `cicd-security-compliance` from `/pipelines/compliance-audit.yml` in the cicd-security project.
 2. **Give the audit a read-only PAT.** The job's default token (`System.AccessToken`) is **not enough**:
    - When *Protect access to repositories in YAML pipelines* is on (the default for new projects), the token only sees the repos the YAML itself references. The audit then reports `repository ... not found` for every app, even apps in the same project, and cannot detect unregistered repos.
    - When *Limit job authorization scope to current project* is on, the token cannot reach other projects.
 
    Do the following:
    - Create a PAT (ideally for a **service account** used only for this) with the scopes **Code: Read**, **Build: Read & execute** (the preview API is a POST) and **Project and Team: Read**. Set an expiry and a renewal reminder.
-   - Pipeline `cisd-security-compliance` → **Edit → Variables → New variable**: name `COMPLIANCE_PAT`, paste the PAT, tick **Keep this value secret**. A variable group works too.
+   - Pipeline `cicd-security-compliance` → **Edit → Variables → New variable**: name `COMPLIANCE_PAT`, paste the PAT, tick **Keep this value secret**. A variable group works too.
    - The YAML maps it to `AZURE_DEVOPS_EXT_PAT`. The script prefers the PAT, falls back to the job token only when there is no PAT, and then states in the log that the results are limited.
 3. The service account needs **Read** on the audited projects (adding it to each project's Readers group is enough).
 

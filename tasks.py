@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Task runner for cisd-security - works on Windows, macOS and Linux (no `make` needed).
+"""Task runner for cicd-security - works on Windows, macOS and Linux (no `make` needed).
 
     python tasks.py generate   # apps/registry.yaml -> apps/<app>/security-{pr,ci,full}.yml
     python tasks.py check      # validate registry, tools, policies, exceptions; fail if generated files are stale

@@ -1,13 +1,13 @@
 # Step-by-step Azure DevOps setup
 
-Assumption: one Azure DevOps organization. cisd-security and the apps can be in the same project or in different projects (section 10).
+Assumption: one Azure DevOps organization. cicd-security and the apps can be in the same project or in different projects (section 10).
 
-Order: push the repo (1) → declare the apps (2) → protect cisd-security (6) → onboard each app (3–5) → app pipelines (7) → Required template check (8) → compliance audit (9) → testing (11).
+Order: push the repo (1) → declare the apps (2) → protect cicd-security (6) → onboard each app (3–5) → app pipelines (7) → Required template check (8) → compliance audit (9) → testing (11).
 
-## 1. Push cisd-security to Azure Repos
+## 1. Push cicd-security to Azure Repos
 
 ```bash
-git remote add origin https://dev.azure.com/<org>/<project>/_git/cisd-security
+git remote add origin https://dev.azure.com/<org>/<project>/_git/cicd-security
 git push -u origin main
 git tag v2 && git push origin v2          # first envelope release (docs/releasing.md)
 ```
@@ -17,7 +17,7 @@ git tag v2 && git push origin v2          # first envelope release (docs/releasi
 
 ## 2. Declare the apps in the registry
 
-Edit `apps/registry.yaml`: `security.project` (the project holding cisd-security), `defaults.project`, the `apps` list (each app `pipeline: envelope` or `managed`, `image.required`). Then:
+Edit `apps/registry.yaml`: `security.project` (the project holding cicd-security), `defaults.project`, the `apps` list (each app `pipeline: envelope` or `managed`, `image.required`). Then:
 
 ```bash
 python tasks.py generate   # apps/<app>/security-*.yml, apps/<app>/app-pipeline.yml, modules/generated/
@@ -38,21 +38,21 @@ python scripts/onboard_azure.py ... --apply                     # execute
 
 The script creates `sec-<app>-pr` (+ Build Validation), `sec-<app>-full`, `sec-<app>-ci` (`managed` apps only), and a required reviewer on `/azure-pipelines.yml` (`envelope` apps). The output ends with a list of remaining manual steps.
 
-**Option 2 — manually:** **Pipelines → New pipeline → Azure Repos Git → cisd-security → Existing Azure Pipelines YAML file**, put it in the folder `\security\<app>`, choose **Save** (not Run):
+**Option 2 — manually:** **Pipelines → New pipeline → Azure Repos Git → cicd-security → Existing Azure Pipelines YAML file**, put it in the folder `\security\<app>`, choose **Save** (not Run):
 
 | Pipeline | File | Project | When |
 |---|---|---|---|
 | `sec-<app>-pr` | `/apps/<app>/security-pr.yml` | **the app's project** | every app |
-| `sec-<app>-full` | `/apps/<app>/security-full.yml` | the cisd-security project | every app |
-| `sec-<app>-ci` | `/apps/<app>/security-ci.yml` | the cisd-security project | `pipeline: managed` |
+| `sec-<app>-full` | `/apps/<app>/security-full.yml` | the cicd-security project | every app |
+| `sec-<app>-ci` | `/apps/<app>/security-ci.yml` | the cicd-security project | `pipeline: managed` |
 
-Once only (in the cisd-security project): `cisd-security-selftest` (`/pipelines/selftest.yml`), `cisd-security-compliance` (`/pipelines/compliance-audit.yml`), and if needed `cisd-security-generate` (`/pipelines/generate.yml`, see [windows.md](windows.md)).
+Once only (in the cicd-security project): `cicd-security-selftest` (`/pipelines/selftest.yml`), `cicd-security-compliance` (`/pipelines/compliance-audit.yml`), and if needed `cicd-security-generate` (`/pipelines/generate.yml`, see [windows.md](windows.md)).
 
 ## 4. Permissions
 
 | Identity | Permission | For |
 |---|---|---|
-| `<app project> Build Service (<org>)` | **Read** on the `cisd-security` repo | The app pipeline loads the envelope + modules; security jobs fetch the configuration from `main`; `sec-<app>-pr` reads its YAML |
+| `<app project> Build Service (<org>)` | **Read** on the `cicd-security` repo | The app pipeline loads the envelope + modules; security jobs fetch the configuration from `main`; `sec-<app>-pr` reads its YAML |
 | `<app project> Build Service (<org>)` | **Read** on the app repo | Checkout (usually already granted) |
 | `<security project> Build Service (<org>)` | **Read** on the app repo | `sec-<app>-full` / `-ci` check out the app code |
 | `<security project> Build Service (<org>)` | Read code, View builds, View build pipeline (+ possibly Queue builds) on the audited projects | Compliance audit ([compliance.md](compliance.md)) |
@@ -60,7 +60,7 @@ Once only (in the cisd-security project): `cisd-security-selftest` (`/pipelines/
 - Keep **Limit job authorization scope** **on**; grant permissions explicitly as in the table above.
 - **Cross-project:** Read on the repo is **not enough**. The identity also needs *View project-level information* on the project holding the repo, otherwise git reports `TF401019 ... does not exist or you do not have permissions`. The simple way: add `<pipeline project> Build Service (<org>)` to the **Readers** group of the other project. The narrower way (what `quickstart_azure.py` does): grant only *View project-level information* + Read on that specific repo.
 - If *Limit job authorization scope* is **off**, jobs run as `Project Collection Build Service (<org>)`: grant the permissions to that identity instead of the project build service.
-- **Permit:** on the first run, each pipeline stops at *"This pipeline needs permission to access a resource"*. Click **View → Permit** (the app repo for the security pipelines; the `cisd-security` repo for the app pipeline). For `sec-<app>-pr`, permit from the first PR-triggered run, or add the pipeline under **Project settings → Repositories → <repo> → Security → Pipeline permissions**.
+- **Permit:** on the first run, each pipeline stops at *"This pipeline needs permission to access a resource"*. Click **View → Permit** (the app repo for the security pipelines; the `cicd-security` repo for the app pipeline). For `sec-<app>-pr`, permit from the first PR-triggered run, or add the pipeline under **Project settings → Repositories → <repo> → Security → Pipeline permissions**.
 - Keep *Protect access to repositories in YAML pipelines* on.
 
 ## 5. Branch policies on the app's default branch
@@ -73,14 +73,14 @@ The script in section 3 creates two policies. Manually: **Repos → Branches →
 
 Nobody can push directly to `main` any more; every change goes through a PR and through the *Security gate*.
 
-## 6. Protect cisd-security itself
+## 6. Protect cicd-security itself
 
-If others can change cisd-security, every layer above is meaningless.
+If others can change cicd-security, every layer above is meaningless.
 
 1. **Branch policy on `main`:**
    - **Minimum number of reviewers: 2**, pushers cannot approve their own changes, reset votes on new pushes.
    - Automatically included reviewers: the *Security Team* group (Required) for the whole repo.
-   - Build Validation `cisd-security-selftest` (Required): blocks an invalid registry/policy, exceptions > 90 days, switches > 30 days, tools without a policy, out-of-sync generated files, templates referencing missing files, failing tests.
+   - Build Validation `cicd-security-selftest` (Required): blocks an invalid registry/policy, exceptions > 90 days, switches > 30 days, tools without a policy, out-of-sync generated files, templates referencing missing files, failing tests.
 2. **Repo permissions:** developers have only **Read**. Only the Security team has Contribute, **Create tag** and **Force push** (moving tags, see [releasing.md](releasing.md)).
 3. **Pipeline permissions:** on the folder `\security` (in **every** project with security pipelines), set *Edit build pipeline*, *Delete build pipeline*, *Administer build permissions* = **Deny** for non-Security groups. Someone who can edit a pipeline can point its YAML path at their own repo.
 4. Apply the policies to every branch (`*`) if you use several branches, so nobody can point a pipeline at an unreviewed branch.
@@ -89,7 +89,7 @@ If others can change cisd-security, every layer above is meaningless.
 
 1. Send the team the file `apps/<app>/app-pipeline.yml`. The team puts it at the repo root as `azure-pipelines.yml` and replaces the build/deploy part ([for-app-teams.md](for-app-teams.md)).
 2. Create a pipeline from that file in the app's project (the team does it, or use the `az pipelines create` command printed by `onboard_azure.py`).
-3. First run: **Permit** the `cisd-security` repo.
+3. First run: **Permit** the `cicd-security` repo.
 4. Apps with `pipeline: managed` (no pipeline of their own yet) use `sec-<app>-ci` instead. When the team has a pipeline: switch to `envelope`, generate, onboard again, delete `sec-<app>-ci`.
 
 ## 8. Required template check
@@ -98,22 +98,22 @@ Attach it to the environments / service connections used for deployment: [requir
 
 ## 9. Compliance audit
 
-Create the pipeline `cisd-security-compliance`, grant permissions (section 4), edit `policies/compliance.yaml` (project list, ignored repos): [compliance.md](compliance.md).
+Create the pipeline `cicd-security-compliance`, grant permissions (section 4), edit `policies/compliance.yaml` (project list, ignored repos): [compliance.md](compliance.md).
 
-## 10. App repos in a different project from cisd-security
+## 10. App repos in a different project from cicd-security
 
-Example: cisd-security in project `Security`, `dev-02` in project `Shop`.
+Example: cicd-security in project `Security`, `dev-02` in project `Shop`.
 
 | Pipeline | Project | Reason |
 |---|---|---|
 | the app pipeline (`azure-pipelines.yml`) | **Shop** | Owned by the app team |
-| `sec-dev-02-pr` | **Shop** | Build Validation can only select pipelines in the same project as the repo. The YAML is still read from `Security/cisd-security` |
+| `sec-dev-02-pr` | **Shop** | Build Validation can only select pipelines in the same project as the repo. The YAML is still read from `Security/cicd-security` |
 | `sec-dev-02-full` (`-ci`) | **Security** | Schedules / resource triggers work across projects in the same organization |
 
 ```
 Project Security                                   Project Shop
 ┌──────────────────────────────────┐               ┌──────────────────────────────────────────┐
-│ repo cisd-security               │◄── envelope ──│ repo dev-02                              │
+│ repo cicd-security               │◄── envelope ──│ repo dev-02                              │
 │   templates, modules (tag v2)    │    + config   │   azure-pipelines.yml (extends envelope) │
 │   registry, policies (main)      │◄── YAML ──────│ pipeline \security\dev-02\sec-dev-02-pr  │
 │ pipelines \security\dev-02\      │               │ main: Build Validation ──► -pr           │
@@ -122,9 +122,9 @@ Project Security                                   Project Shop
 ```
 
 Configuration:
-1. Registry: `project: Shop` for the app. The `security` resource in the starter already says `Security/cisd-security`.
-2. `onboard_azure.py` puts each pipeline in the right project; manually, for `-pr`: project `Shop` → New pipeline → Azure Repos Git → select project `Security` → `cisd-security` → `/apps/dev-02/security-pr.yml`.
-3. Cross-project read access **in both directions**: `Security Build Service` reads `Shop/dev-02`; `Shop Build Service` reads `Security/cisd-security` (and `Shop/dev-02`).
+1. Registry: `project: Shop` for the app. The `security` resource in the starter already says `Security/cicd-security`.
+2. `onboard_azure.py` puts each pipeline in the right project; manually, for `-pr`: project `Shop` → New pipeline → Azure Repos Git → select project `Security` → `cicd-security` → `/apps/dev-02/security-pr.yml`.
+3. Cross-project read access **in both directions**: `Security Build Service` reads `Shop/dev-02`; `Shop Build Service` reads `Security/cicd-security` (and `Shop/dev-02`).
 4. Branch policies on `Shop/dev-02` require Project Administrator rights on `Shop`.
 5. Lock *Edit build pipeline* on the `\security` folder of project `Shop`.
 

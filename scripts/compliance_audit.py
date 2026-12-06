@@ -14,10 +14,10 @@ through the Azure DevOps REST API, every app in apps/registry.yaml:
   pipeline: envelope
     pipeline-file     /azure-pipelines.yml exists on the default branch, extends
                       templates/envelope.yml@security, the `security` resource is
-                      cisd-security at an allowed ref, appName is this app
+                      cicd-security at an allowed ref, appName is this app
     pipeline          a pipeline of the app project runs that file
     expanded-yaml     the expanded YAML (preview API) contains security_source and
-                      security_image, an allowed CISD_ENVELOPE_VERSION, every other
+                      security_image, an allowed CICD_ENVELOPE_VERSION, every other
                       stage depends on security_source and every deployment job
                       runs after security_image
     last-run          last completed run on the default branch is recent and ran
@@ -283,7 +283,7 @@ def check_final_yaml(final_yaml: str, cfg: ComplianceConfig) -> tuple[list[str],
 
     variables = {**_variables(data.get("variables")),
                  **_variables(stages[names.index("security_source")].get("variables"))}
-    version = variables.get("CISD_ENVELOPE_VERSION")
+    version = variables.get("CICD_ENVELOPE_VERSION")
     if version not in cfg.allowed_versions:
         errors.append(f"envelope version {version!r} is not allowed {cfg.allowed_versions}")
     if _as_list(stages[names.index("security_source")].get("dependsOn")):

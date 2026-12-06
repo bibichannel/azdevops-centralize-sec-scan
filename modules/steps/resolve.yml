@@ -1,8 +1,8 @@
 # Python + runtime resolution of the app's scan configuration. The
 # configuration (apps/registry.yaml, policies/) is fetched from the default
-# branch of cisd-security (scripts/load-config.sh); the code is the pinned
+# branch of cicd-security (scripts/load-config.sh); the code is the pinned
 # release. Sets APP_NAME, SCAN_MODE, SCAN_TOOLS, DEFAULT_BRANCH, IMAGE_REQUIRED,
-# CISD_SETTINGS_FILE and CISD_CONFIG_DIR for the following steps.
+# CICD_SETTINGS_FILE and CICD_CONFIG_DIR for the following steps.
 parameters:
   - name: appName
     type: string
@@ -19,9 +19,9 @@ steps:
       set -euo pipefail
       source "$SEC_DIR/scripts/common.sh"
       bash "$SEC_DIR/scripts/load-config.sh"
-      python "$SEC_DIR/scripts/resolve_app.py" --app "$CISD_APP_NAME" --target "${{ parameters.target }}" --mode "$SCAN_MODE_REQUESTED"
+      python "$SEC_DIR/scripts/resolve_app.py" --app "$CICD_APP_NAME" --target "${{ parameters.target }}" --mode "$SCAN_MODE_REQUESTED"
     name: resolve
-    displayName: Resolve security configuration (cisd-security)
+    displayName: Resolve security configuration (cicd-security)
     env:
-      CISD_APP_NAME: ${{ parameters.appName }}
+      CICD_APP_NAME: ${{ parameters.appName }}
       BUILD_REASON: $(Build.Reason)

@@ -6,8 +6,8 @@ The code here is **intentionally vulnerable**. Use it to confirm the pipeline re
 |---|---|---|---|
 | `requirements.txt` | `PyYAML==5.3` (CVE-2020-14343, CRITICAL) | Trivy | blocking |
 | `app.py` | `subprocess.run(..., shell=True)` with user input | Semgrep (`p/python`) | blocking (ERROR) |
-| `app.py` | `eval()` on dynamic input | Semgrep (rule `cisd.python.eval-exec-on-dynamic-input`) | blocking |
-| `app.py` | `requests.get` without a timeout | Semgrep (rule `cisd.python.requests-without-timeout`) | warning |
+| `app.py` | `eval()` on dynamic input | Semgrep (rule `cicd.python.eval-exec-on-dynamic-input`) | blocking |
+| `app.py` | `requests.get` without a timeout | Semgrep (rule `cicd.python.requests-without-timeout`) | warning |
 | `.semgrepignore` | tries to turn Semgrep off | prepare-target | ignored, with a warning |
 | fake secret (generated, see below) | GitHub PAT-shaped token | Gitleaks | blocking |
 
@@ -16,7 +16,7 @@ The code here is **intentionally vulnerable**. Use it to confirm the pipeline re
 ```bash
 # in a clone of dev-01
 git checkout dev && git checkout -b test/security-gate
-cp -r <cisd-security>/examples/dev-01-smoke/. smoke/
+cp -r <cicd-security>/examples/dev-01-smoke/. smoke/
 # create a FAKE secret with the right format (never use a real token):
 python3 -c "import secrets,string; print('GITHUB_TOKEN = \"ghp_' + ''.join(secrets.choice(string.ascii_letters+string.digits) for _ in range(36)) + '\"')" > smoke/settings.py
 git add smoke && git commit -m "test: security gate smoke test"
