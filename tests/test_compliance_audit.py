@@ -270,12 +270,13 @@ class TestJobToken(AuditTestCase):
         self.assertProblem("unregistered", "not checked", "warning")
 
     def test_pat_preferred_and_undefined_variable_ignored(self):
-        import os
-        from unittest import mock
-        with mock.patch.dict(os.environ, {"AZURE_DEVOPS_EXT_PAT": "pat", "SYSTEM_ACCESSTOKEN": "job"}):
-            self.assertFalse(audit.make_api("https://dev.azure.com/acme").job_token)
         import io
+        import os
         from contextlib import redirect_stdout
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"AZURE_DEVOPS_EXT_PAT": "pat", "SYSTEM_ACCESSTOKEN": "job"}), \
+                redirect_stdout(io.StringIO()):
+            self.assertFalse(audit.make_api("https://dev.azure.com/acme").job_token)
         out = io.StringIO()
         with mock.patch.dict(os.environ, {"AZURE_DEVOPS_EXT_PAT": "$(COMPLIANCE_PAT)", "SYSTEM_ACCESSTOKEN": "job"}), \
                 redirect_stdout(out):
