@@ -1,0 +1,24 @@
+{
+  "theme": "base",
+  "themeVariables": {
+    "fontFamily": "Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif",
+    "fontSize": "15px",
+    "background": "#ffffff",
+    "primaryColor": "#ffffff",
+    "primaryBorderColor": "#d4d4d8",
+    "primaryTextColor": "#27272a",
+    "lineColor": "#a1a1aa",
+    "clusterBkg": "#fafafa",
+    "clusterBorder": "#e4e4e7",
+    "edgeLabelBackground": "#ffffff",
+    "tertiaryColor": "#fafafa"
+  },
+  "flowchart": {
+    "htmlLabels": false,
+    "curve": "basis",
+    "nodeSpacing": 40,
+    "rankSpacing": 55,
+    "padding": 14,
+    "wrappingWidth": 320
+  }
+}
