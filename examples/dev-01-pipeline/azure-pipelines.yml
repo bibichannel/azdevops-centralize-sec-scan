@@ -13,13 +13,13 @@ resources:
   repositories:
     - repository: security            # alias required by the envelope
       type: git
-      name: dev-01/cisd-security      # <security project>/cisd-security
+      name: dev-01/cicd-security      # <security project>/cicd-security
       ref: refs/tags/v2               # pinned release (docs/releasing.md)
 
 extends:
   template: templates/envelope.yml@security
   parameters:
-    appName: dev-01                   # name in cisd-security apps/registry.yaml
+    appName: dev-01                   # name in cicd-security apps/registry.yaml
 
     buildStages:
       - stage: build

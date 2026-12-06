@@ -12,7 +12,7 @@ Gate quy mọi finding về một thang duy nhất `CRITICAL > HIGH > MEDIUM > L
 
 Tool dạng SARIF (ví dụ Checkov) dùng `security-severity` (điểm CVSS): ≥9 là CRITICAL, ≥7 là HIGH, ≥4 là MEDIUM, >0 là LOW. Nếu không có điểm này thì dùng `level`: `error` là HIGH, `warning` là MEDIUM, `note` là LOW.
 
-**Mọi tool đang chạy đều phải có entry** trong `policies/security-gates.yaml`, nếu không gate sẽ fail closed. Ngưỡng có thể override theo từng app trong `policies/repos/<app>.yaml`. Policy, exception và switch đều được đọc từ `main` của cisd-security ở mỗi lần chạy.
+**Mọi tool đang chạy đều phải có entry** trong `policies/security-gates.yaml`, nếu không gate sẽ fail closed. Ngưỡng có thể override theo từng app trong `policies/repos/<app>.yaml`. Policy, exception và switch đều được đọc từ `main` của cicd-security ở mỗi lần chạy.
 
 Mỗi tool trong `policies/security-gates.yaml` có:
 
@@ -51,7 +51,7 @@ Trivy không có chế độ diff-aware: nếu `main` đang có CVE CRITICAL th�
 
 1. Dev mở run bị fail → artifact `security-reports-N` → `gate-result.json`, và tìm finding cần xin exception (trường `fingerprints`, `rule_id`).
 2. Dev tạo ticket mô tả lý do (false positive, rủi ro đã được chấp nhận, kế hoạch fix).
-3. Security team tạo PR vào cisd-security: exception riêng cho một app thì đặt ở `policies/exceptions/<app>.yaml` (tự động chỉ áp dụng cho app đó), exception chung thì đặt ở `policies/exceptions.yaml`:
+3. Security team tạo PR vào cicd-security: exception riêng cho một app thì đặt ở `policies/exceptions/<app>.yaml` (tự động chỉ áp dụng cho app đó), exception chung thì đặt ở `policies/exceptions.yaml`:
 
 ```yaml
 exceptions:
@@ -114,14 +114,14 @@ switches:
 |---|---|
 | Thêm `.gitleaksignore`, `.semgrepignore`, `.trivyignore` vào repo app | `prepare-target.sh` xoá các file khai báo trong `TOOL_SUPPRESSION_FILES` của mỗi tool đang bật, trong một commit local (không push) trước khi scan, ghi warning, và liệt kê trong summary |
 | Comment `gitleaks:allow` / `# nosemgrep` | Bị bỏ qua (`--ignore-gitleaks-allow`, `--disable-nosem`). Có thể bật lại qua setting `ALLOW_INLINE_SUPPRESSIONS: true` |
-| Thêm `.gitleaks.toml` / `trivy.yaml` / `.checkov.yaml` riêng vào repo app | Pipeline luôn truyền `--config` trỏ vào `tools/<tool>/` của cisd-security, và các file này cũng nằm trong `TOOL_SUPPRESSION_FILES` |
+| Thêm `.gitleaks.toml` / `trivy.yaml` / `.checkov.yaml` riêng vào repo app | Pipeline luôn truyền `--config` trỏ vào `tools/<tool>/` của cicd-security, và các file này cũng nằm trong `TOOL_SUPPRESSION_FILES` |
 | Xoá file manifest để Trivy "không thấy gì" | Fail nếu không tìm thấy manifest hoặc lock file (`TRIVY_REQUIRE_MANIFEST: true`) |
 | Làm scanner crash hoặc timeout | Gate fail closed (`<tool>.status` ≠ 0 hoặc thiếu report) |
 | Bỏ stage bảo mật khỏi pipeline của app | Envelope luôn tự thêm; pipeline không extends envelope thì không qua được Required template check, và compliance audit báo lỗi |
 | `condition: always()` hoặc `dependsOn: []` trên stage build/deploy | Envelope ghép `security_source` (và `security_image` cho deploy) vào `dependsOn` và bọc `condition` bằng `succeeded(...)` |
 | Đặt job `deployment` trong `buildStages` để deploy trước khi scan image | Envelope dừng run ở bước compile; job template giấu deploy thì compliance audit phát hiện trên YAML đã expand |
 | Truyền `appName` của app khác (đang ở chế độ audit) | `resolve_app.py` đối chiếu URL repo đang chạy với registry, sai thì fail |
-| Đặt biến pipeline `ALLOW_INLINE_SUPPRESSIONS=true`, `TRIVY_CACHE_DIR=<DB giả>`, `SEMGREP_RULESETS=...` | Mọi setting mà scanner đọc được nạp lại từ registry (`CISD_SETTINGS_FILE`) ngay trước khi scan, ghi đè giá trị bị tiêm |
+| Đặt biến pipeline `ALLOW_INLINE_SUPPRESSIONS=true`, `TRIVY_CACHE_DIR=<DB giả>`, `SEMGREP_RULESETS=...` | Mọi setting mà scanner đọc được nạp lại từ registry (`CICD_SETTINGS_FILE`) ngay trước khi scan, ghi đè giá trị bị tiêm |
 | Đặt biến `BASH_ENV`, `LD_PRELOAD`, `PYTHONPATH`, `DOCKER_HOST`, `PIP_INDEX_URL`, `PATH` | Biến cấp job của module ghi đè thành rỗng; `pip install --isolated` bỏ qua `PIP_*`; `common.sh` bỏ các mục `PATH` trỏ vào checkout của app |
 | Trỏ alias `security` sang repo giả có `templates/envelope.yml` | Required template check kiểm tra repo + ref + path; compliance audit kiểm tra tên repo của resource |
 | Pin envelope cũ hoặc `refs/heads/<nhánh>` | Compliance audit (`allowed_envelope_refs`) và Required template check (ref) |
@@ -129,7 +129,7 @@ switches:
 | Sửa `azure-pipelines.yml` | Required reviewer (Security) trên path đó; audit liệt kê mọi commit sửa file |
 | Image deploy khác image đã scan | `save-image` ghi sha256; khuyến nghị deploy bằng chính artifact đã scan (`docker load`) |
 | Trỏ Build Validation của repo khác vào pipeline PR | `prepare-target.sh` so sánh project + repo của PR với repo được checkout |
-| Sửa YAML/policy trong cisd-security | Branch policy, 2 reviewer Security, `selftest`, quyền repo/pipeline (xem setup, mục 6) |
+| Sửa YAML/policy trong cicd-security | Branch policy, 2 reviewer Security, `selftest`, quyền repo/pipeline (xem setup, mục 6) |
 | Push thẳng vào `main` của app | Branch policy trên `main` chặn |
 
 **Giới hạn thật sự:** envelope chạy trong pipeline mà team app có quyền sửa, nên nó không phải sandbox trước một người cố ý phá và có quyền admin project. Bảo đảm cuối cùng là các lớp mà team app không sửa được: PR gate do security sở hữu, required reviewer, Required template check, và compliance audit hằng ngày. Project Administrator của project app luôn xoá được branch policy; hãy giới hạn số người có quyền này và theo dõi Auditing log.

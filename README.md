@@ -1,4 +1,4 @@
-# cisd-security: scan bảo mật cho pipeline Azure DevOps
+# cicd-security: scan bảo mật cho pipeline Azure DevOps
 
 Repo này do Security team quản lý. Trong repo có các pipeline template dùng để scan code và container image của ứng dụng, gate quyết định một lần chạy có được đi tiếp hay không, và các cơ chế kiểm tra để biết chắc mọi pipeline của ứng dụng đều dùng chúng.
 
@@ -10,7 +10,7 @@ Team ứng dụng vẫn tự lo build và deploy. File `azure-pipelines.yml` c�
 
 ![Pipeline của app extends envelope được pin theo tag; envelope nạp registry và policy từ main](docs/diagrams/ownership.svg)
 
-Pipeline của app chỉ truyền một giá trị là `appName`. Mọi thứ còn lại lấy từ cisd-security, chia làm hai phần với cách quản lý phiên bản khác nhau:
+Pipeline của app chỉ truyền một giá trị là `appName`. Mọi thứ còn lại lấy từ cicd-security, chia làm hai phần với cách quản lý phiên bản khác nhau:
 
 - Template, module, script và định nghĩa scanner được pin theo tag (ví dụ `v2`). Thay đổi trên `main` chỉ tới được một app sau khi app đó chuyển sang tag mới hơn.
 - Registry và policy (tool, ngưỡng, exception, kill switch) được đọc từ `main` ở mỗi lần chạy. Exception hay kill switch mới có hiệu lực ngay ở lần chạy sau, không cần sửa gì trong repo app.
@@ -50,7 +50,7 @@ Envelope chỉ bảo vệ những pipeline có dùng nó, mà team app lại s�
 ## Cấu trúc thư mục
 
 ```
-cisd-security/
+cicd-security/
 ├── templates/
 │   ├── envelope.yml               # template mọi pipeline của app phải extends
 │   └── security-scan.yml          # template cho các pipeline do Security sở hữu (pr / full / ci)
@@ -140,7 +140,7 @@ Các trang tra cứu khác: [policies/repos/README.md](policies/repos/README.md)
 Để chạy thử, dùng `python scripts/quickstart_azure.py --apply`. Lệnh này dựng mọi thứ trên một organization test chỉ với một PAT ([docs/quickstart.md](docs/quickstart.md)). Khi triển khai thật:
 
 1. Sửa `security.project` và danh sách `apps` trong `apps/registry.yaml`, rồi chạy `python tasks.py generate && python tasks.py check`.
-2. Push lên Azure Repos với tên `cisd-security`, default branch là `main`, rồi tạo tag `v2` (xem [releasing.md](docs/releasing.md)).
+2. Push lên Azure Repos với tên `cicd-security`, default branch là `main`, rồi tạo tag `v2` (xem [releasing.md](docs/releasing.md)).
 3. Onboard từng app bằng `python scripts/onboard_azure.py --org https://dev.azure.com/<org> --app dev-01 --pipeline-reviewers <email nhóm security>`. Lệnh này chỉ in ra những gì sẽ thay đổi; thêm `--apply` để thực hiện.
 4. Team app commit `apps/<app>/app-pipeline.yml` thành `azure-pipelines.yml` ở thư mục gốc repo của họ, rồi thay các stage build và deploy.
 5. Gắn Required template check lên environment và service connection bằng `python scripts/configure_checks.py ...` ([hướng dẫn](docs/required-template-check.md)).

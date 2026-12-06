@@ -55,7 +55,7 @@ steps:
     displayName: Save image for the security scan
     env:
       IMAGE_REF: ${{ parameters.imageRef }}
-      OUT_DIR: $(Build.ArtifactStagingDirectory)/cisd-image
+      OUT_DIR: $(Build.ArtifactStagingDirectory)/cicd-image
       COMMIT: $(Build.SourceVersion)
       REPOSITORY: $(Build.Repository.Uri)
       RUN_ID: $(Build.BuildId)
@@ -63,5 +63,5 @@ steps:
   - task: PublishPipelineArtifact@1
     displayName: Publish image artifact
     inputs:
-      targetPath: $(Build.ArtifactStagingDirectory)/cisd-image
+      targetPath: $(Build.ArtifactStagingDirectory)/cicd-image
       artifact: ${{ parameters.artifactName }}

@@ -15,7 +15,7 @@ parameters:
     type: string
     default: self
     values: [self, app]
-  - name: securityRepo     # checkout alias of cisd-security itself
+  - name: securityRepo     # checkout alias of cicd-security itself
     type: string
     default: security
     values: [self, security]

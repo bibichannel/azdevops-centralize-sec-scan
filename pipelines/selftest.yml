@@ -1,6 +1,6 @@
 # =============================================================================
-# cisd-security / Self-test - validates changes to THIS repository.
-# Add it as a Required Build Validation policy on cisd-security/main so that a broken
+# cicd-security / Self-test - validates changes to THIS repository.
+# Add it as a Required Build Validation policy on cicd-security/main so that a broken
 # gate, an invalid policy, an over-long exception or switch, a tool without
 # policy, a broken template reference or out-of-date generated files can never
 # be merged. Together with 2 required reviewers on main (docs/releasing.md).

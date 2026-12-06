@@ -1,7 +1,7 @@
 # Troubleshooting
 
 ### PR hiện "1 required check not yet run", build không bao giờ chạy
-- Pipeline YAML chưa nằm trên **default branch** của cisd-security. Hãy merge vào `main`.
+- Pipeline YAML chưa nằm trên **default branch** của cicd-security. Hãy merge vào `main`.
 - Pipeline chưa được permit dùng resource dev-01: mở run đang chờ và bấm **Permit**.
 - PR đang ở trạng thái **Draft**: draft PR không trigger Build Validation.
 
@@ -18,7 +18,7 @@ Build Validation của repo X đang trỏ nhầm vào pipeline của repo Y. Hã
 ### `cannot tell which branch of the application repo triggered this run`
 - Template đọc nhánh của app qua `$[ resources.repositories.app.ref ]` (runtime expression, trong `modules/vars.yml`). Dạng macro `$(resources.repositories.app.ref)` **không** được Azure thay giá trị. Nếu bạn tự viết template, hãy dùng `$[ ... ]`.
 - Nếu biến vẫn rỗng, script tự lấy nhánh có tip trùng với commit vừa checkout. Lỗi chỉ còn xuất hiện khi commit đó không phải tip của nhánh nào. Trường hợp này xảy ra khi chạy tay và chọn một commit cụ thể ở mục *Resources*: hãy chọn một branch thay vì một commit.
-- Không thêm CI trigger cho chính cisd-security. Giữ `trigger: none` và chỉ dùng `resources.repositories[].trigger`.
+- Không thêm CI trigger cho chính cicd-security. Giữ `trigger: none` và chỉ dùng `resources.repositories[].trigger`.
 
 ### `sec-<app>-ci` không chạy khi push
 - Repository resource trigger chỉ hoạt động với Azure Repos Git trong cùng organization.
@@ -51,10 +51,10 @@ Tool được bật cho app nhưng chưa có `tools.<x>` trong `policies/securit
 Ai đó đã sửa `apps/registry.yaml` mà chưa chạy `python tasks.py generate`, hoặc đã sửa tay file trong `apps/<app>/`. Chạy `python tasks.py generate` rồi commit lại.
 
 ### Không chọn được pipeline `sec-<app>-pr` trong Build Validation
-Pipeline nằm ở project khác với repo app, mà Build Validation chỉ liệt kê pipeline của cùng project. Hãy tạo riêng `sec-<app>-pr` trong project của app, trỏ YAML về cisd-security; `-full` (và `-ci`) vẫn để ở project của cisd-security (xem `setup-azure-devops.md` mục 10).
+Pipeline nằm ở project khác với repo app, mà Build Validation chỉ liệt kê pipeline của cùng project. Hãy tạo riêng `sec-<app>-pr` trong project của app, trỏ YAML về cicd-security; `-full` (và `-ci`) vẫn để ở project của cicd-security (xem `setup-azure-devops.md` mục 10).
 
-### `TF401019` / `repository ... does not exist or you do not have permissions` khi checkout cisd-security
-Identity build service của project chứa pipeline chưa có quyền đọc project hoặc repo bên kia. Cần **cả hai**: *View project-level information* trên project kia (ví dụ thêm vào nhóm Readers) và Read trên repo; chỉ có quyền repo vẫn ra TF401019. Pipeline của app và `sec-<app>-pr` (ở project app) cần đọc `cisd-security`; `-ci`/`-full` (ở project security) cần đọc repo app. Xem `setup-azure-devops.md` mục 4 và 10.
+### `TF401019` / `repository ... does not exist or you do not have permissions` khi checkout cicd-security
+Identity build service của project chứa pipeline chưa có quyền đọc project hoặc repo bên kia. Cần **cả hai**: *View project-level information* trên project kia (ví dụ thêm vào nhóm Readers) và Read trên repo; chỉ có quyền repo vẫn ra TF401019. Pipeline của app và `sec-<app>-pr` (ở project app) cần đọc `cicd-security`; `-ci`/`-full` (ở project security) cần đọc repo app. Xem `setup-azure-devops.md` mục 4 và 10.
 
 ## Envelope (pipeline của app)
 
@@ -65,12 +65,12 @@ Envelope từ chối stage của bạn, tên file chính là lý do:
 Xem [for-app-teams.md](for-app-teams.md#3-quy-tắc-cho-stage-của-bạn).
 
 ### `The 'buildStages' parameter is not a valid StageList` ... `File /templates/modules/... not found`
-Template của cisd-security được tham chiếu bên trong `buildStages` / `deployStages` bằng đường dẫn tương đối. Stage được expand bên trong `templates/envelope.yml`, nên Azure tính đường dẫn từ `templates/`. Dùng đường dẫn tuyệt đối: `- template: /modules/steps/save-image.yml@security`.
+Template của cicd-security được tham chiếu bên trong `buildStages` / `deployStages` bằng đường dẫn tương đối. Stage được expand bên trong `templates/envelope.yml`, nên Azure tính đường dẫn từ `templates/`. Dùng đường dẫn tuyệt đối: `- template: /modules/steps/save-image.yml@security`.
 
 ### `Expected a sequence` / lỗi compile ở `dependsOn`
 `dependsOn` trong `buildStages` / `deployStages` phải là danh sách: `dependsOn: [build]`, không phải `dependsOn: build`.
 
-### `application 'x' is not registered in cisd-security apps/registry.yaml`
+### `application 'x' is not registered in cicd-security apps/registry.yaml`
 `appName` sai chính tả hoặc app chưa được onboard. Liên hệ Security team.
 
 ### `this pipeline scans repository 'a/b' but appName 'x' is registered for 'c/d'`
@@ -83,7 +83,7 @@ Registry đặt `image.required: true` cho app. Thêm `/modules/steps/save-image
 Artifact image bị sửa hoặc bị publish lại sau `save-image`. Chỉ publish artifact bằng module `save-image`.
 
 ### `could not fetch refs/heads/main of the security repository - using the configuration of the pinned release`
-Build service của project app không fetch được `main` của cisd-security (thường do quyền). Job vẫn chạy với cấu hình đi kèm tag, nên exception/switch mới chưa có hiệu lực. Cấp quyền **Read** trên cisd-security cho `<project app> Build Service (<org>)`.
+Build service của project app không fetch được `main` của cicd-security (thường do quyền). Job vẫn chạy với cấu hình đi kèm tag, nên exception/switch mới chưa có hiệu lực. Cấp quyền **Read** trên cicd-security cho `<project app> Build Service (<org>)`.
 
 ### `... has schema version N, this envelope release supports M`
 Cấu hình trên `main` đã chuyển sang schema mới mà release app đang pin chưa hiểu. Job dùng cấu hình của release (warning). Nâng `ref` của app lên release mới ([releasing.md](releasing.md)).
@@ -91,5 +91,5 @@ Cấu hình trên `main` đã chuyển sang schema mới mà release app đang p
 ### `unknown tool 'x'` khi app dùng tag cũ
 Registry trên `main` bật một tool mà release của app chưa có. Nâng `ref` của app, hoặc chỉ bật tool đó cho app đã dùng release mới.
 
-### `CISD_SETTINGS_FILE is not set`
+### `CICD_SETTINGS_FILE is not set`
 Một script scan chạy mà không có bước resolve trước đó. Chỉ xảy ra khi tự ghép module theo cách khác envelope. Luôn dùng `modules/source-scan-job.yml` / `image-scan-job.yml`.

@@ -1,5 +1,5 @@
 # =============================================================================
-# cisd-security / Compliance audit - do the app pipelines really use the
+# cicd-security / Compliance audit - do the app pipelines really use the
 # security modules? (scripts/compliance_audit.py, docs/compliance.md)
 #
 # Daily. Fails (red run + notification to the security team) when an app:

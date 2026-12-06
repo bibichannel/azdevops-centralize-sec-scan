@@ -31,10 +31,10 @@
   <rect x="40" y="47" width="217.70399999999998" height="28" rx="0" ry="0" fill="var(--_group-hdr)" stroke="var(--_node-stroke)" stroke-width="1" />
   <text x="52" y="61" font-size="12" font-weight="600" fill="var(--_text-sec)" dy="4.199999999999999">Repo ứng dụng · team app</text>
 </g>
-<g class="subgraph" data-id="SEC" data-label="Repo cisd-security · team Security">
+<g class="subgraph" data-id="SEC" data-label="Repo cicd-security · team Security">
   <rect x="418.15999999999997" y="40" width="511.45700000000005" height="127.80000000000001" rx="0" ry="0" fill="var(--_group-fill)" stroke="var(--_node-stroke)" stroke-width="1" />
   <rect x="418.15999999999997" y="40" width="511.45700000000005" height="28" rx="0" ry="0" fill="var(--_group-hdr)" stroke="var(--_node-stroke)" stroke-width="1" />
-  <text x="430.15999999999997" y="54" font-size="12" font-weight="600" fill="var(--_text-sec)" dy="4.199999999999999">Repo cisd-security · team Security</text>
+  <text x="430.15999999999997" y="54" font-size="12" font-weight="600" fill="var(--_text-sec)" dy="4.199999999999999">Repo cicd-security · team Security</text>
 </g>
 <polyline class="edge" data-from="P" data-to="T" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="extends @v2" points="241.70399999999998,117.9 434.15999999999997,117.9" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
 <polyline class="edge" data-from="T" data-to="C" data-style="dotted" data-arrow-start="false" data-arrow-end="true" data-label="nạp ở mỗi lần chạy" points="594.67,117.9 768.668,117.9" fill="none" stroke="var(--_line)" stroke-width="1" stroke-dasharray="4 4" marker-end="url(#arrowhead)" />

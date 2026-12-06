@@ -3,7 +3,7 @@
 # self-hosted agents (UsePythonVersion@0 needs a hand-filled tool cache on
 # self-hosted agents). See scripts/setup-python.sh.
 parameters:
-  - name: secDir          # where cisd-security is checked out
+  - name: secDir          # where cicd-security is checked out
     type: string
     default: $(SEC_DIR)
 

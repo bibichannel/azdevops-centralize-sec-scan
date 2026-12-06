@@ -28,7 +28,7 @@ APP_PIPELINE = textwrap.dedent("""
       repositories:
         - repository: security
           type: git
-          name: Sec/cisd-security
+          name: Sec/cicd-security
           ref: refs/tags/v2
     extends:
       template: templates/envelope.yml@security
@@ -42,7 +42,7 @@ APP_PIPELINE = textwrap.dedent("""
 FINAL_YAML = {
     "stages": [
         {"stage": "security_source", "dependsOn": [], "jobs": [{"job": "security_scan"}],
-         "variables": [{"name": "CISD_ENVELOPE_VERSION", "value": "2.0.0"}]},
+         "variables": [{"name": "CICD_ENVELOPE_VERSION", "value": "2.0.0"}]},
         {"stage": "build", "dependsOn": ["security_source"], "jobs": [{"job": "b"}]},
         {"stage": "security_image", "dependsOn": ["security_source", "build"], "jobs": [{"job": "image_scan"}]},
         {"stage": "deploy", "dependsOn": ["security_source", "security_image"],
@@ -159,7 +159,7 @@ class TestPipelineFile(AuditTestCase):
         self.assertProblem("pipeline-file", "must extend templates/envelope.yml@security")
 
     def test_fake_security_repository(self):
-        self.mutate("name: Sec/cisd-security", "name: Proj/my-fake-security")
+        self.mutate("name: Sec/cicd-security", "name: Proj/my-fake-security")
         self.assertProblem("pipeline-file", "points to 'Proj/my-fake-security'")
 
     def test_unpinned_or_old_ref(self):
@@ -201,7 +201,7 @@ class TestExpandedYaml(AuditTestCase):
         self.assertProblem("expanded-yaml", "deployment job early in stage build runs before security_image")
 
     def test_old_envelope_version(self):
-        self.final(lambda d: d["stages"][0].update(variables={"CISD_ENVELOPE_VERSION": "1.0.0"}))
+        self.final(lambda d: d["stages"][0].update(variables={"CICD_ENVELOPE_VERSION": "1.0.0"}))
         self.assertProblem("expanded-yaml", "envelope version '1.0.0' is not allowed")
 
     def test_preview_failure_is_a_warning(self):

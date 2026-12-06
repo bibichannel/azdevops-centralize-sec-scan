@@ -6,8 +6,8 @@ Code ở đây **cố tình có lỗi**. Dùng nó để xác nhận pipeline th
 |---|---|---|---|
 | `requirements.txt` | `PyYAML==5.3` (CVE-2020-14343, CRITICAL) | Trivy | blocking |
 | `app.py` | `subprocess.run(..., shell=True)` với input người dùng | Semgrep (`p/python`) | blocking (ERROR) |
-| `app.py` | `eval()` với input động | Semgrep (rule `cisd.python.eval-exec-on-dynamic-input`) | blocking |
-| `app.py` | `requests.get` không có timeout | Semgrep (rule `cisd.python.requests-without-timeout`) | warning |
+| `app.py` | `eval()` với input động | Semgrep (rule `cicd.python.eval-exec-on-dynamic-input`) | blocking |
+| `app.py` | `requests.get` không có timeout | Semgrep (rule `cicd.python.requests-without-timeout`) | warning |
 | `.semgrepignore` | cố gắng tắt Semgrep | prepare-target | bị bỏ qua, có warning |
 | secret giả (tự tạo, xem dưới) | token dạng GitHub PAT | Gitleaks | blocking |
 
@@ -16,7 +16,7 @@ Code ở đây **cố tình có lỗi**. Dùng nó để xác nhận pipeline th
 ```bash
 # trong clone của dev-01
 git checkout dev && git checkout -b test/security-gate
-cp -r <cisd-security>/examples/dev-01-smoke/. smoke/
+cp -r <cicd-security>/examples/dev-01-smoke/. smoke/
 # tạo một secret GIẢ nhưng đúng định dạng (không bao giờ dùng token thật):
 python3 -c "import secrets,string; print('GITHUB_TOKEN = \"ghp_' + ''.join(secrets.choice(string.ascii_letters+string.digits) for _ in range(36)) + '\"')" > smoke/settings.py
 git add smoke && git commit -m "test: security gate smoke test"

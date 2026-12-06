@@ -1,8 +1,8 @@
 # =============================================================================
-# cisd-security / Generate pipelines on Azure (for machines without Python).
+# cicd-security / Generate pipelines on Azure (for machines without Python).
 #
 # Run it MANUALLY on the branch where you edited apps/registry.yaml:
-#   Pipelines -> cisd-security-generate -> Run pipeline -> choose the branch.
+#   Pipelines -> cicd-security-generate -> Run pipeline -> choose the branch.
 # It validates everything and publishes the artifact "generated-apps":
 #   apps/ + modules/generated/  the regenerated files
 #   generated.patch          the same change as a git patch (git apply generated.patch)

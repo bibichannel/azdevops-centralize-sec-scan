@@ -2,7 +2,7 @@
 """Resolve, at RUN time, how an application is scanned.
 
 Called by the first step of every security job (modules/steps/resolve.yml).
-Everything that decides how strict the scan is comes from cisd-security
+Everything that decides how strict the scan is comes from cicd-security
 (apps/registry.yaml + policies/switches.yaml), never from the pipeline that
 calls the modules: an app team that owns its azure-pipelines.yml only passes
 its app name, and that name is checked against the repository that is running.
@@ -10,18 +10,18 @@ its app name, and that name is checked against the repository that is running.
   python3 scripts/resolve_app.py --app dev-01 --target source --mode auto
 
 Configuration (registry, policies, switches) is read from --config-dir
-($CISD_CONFIG_DIR: the default branch of cisd-security, fetched by
+($CICD_CONFIG_DIR: the default branch of cicd-security, fetched by
 scripts/load-config.sh), code and tools from the pinned release this script
 belongs to. If that configuration is missing or uses a schema version this
 release does not support, the release's own configuration is used instead and
-CISD_CONFIG_DIR is pointed at it, so the gate reads the same files.
+CICD_CONFIG_DIR is pointed at it, so the gate reads the same files.
 
 Outputs (pipeline variables, also written to --env-file for local tests):
   APP_NAME, SCAN_MODE, DEFAULT_BRANCH, SCAN_TOOLS, SCAN_TOOLS_PADDED,
-  IMAGE_REQUIRED, CISD_SETTINGS_FILE, CISD_CONFIG_DIR
+  IMAGE_REQUIRED, CICD_SETTINGS_FILE, CICD_CONFIG_DIR
 and $REPORT_DIR/resolved.json (recorded in the security-reports artifact).
 
-The settings file (CISD_SETTINGS_FILE) assigns EVERY knob a scanner plugin
+The settings file (CICD_SETTINGS_FILE) assigns EVERY knob a scanner plugin
 reads (TOOL_SETTINGS in tools/*/tool.env + the global knobs below), with the
 registry value or an empty value (= the plugin's built-in default). The scan
 scripts source it, so a variable injected by the calling pipeline (for example
@@ -132,12 +132,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--target", choices=gate.TARGETS, required=True)
     ap.add_argument("--mode", choices=("auto", *gate.MODES), default="auto")
     ap.add_argument("--config-dir", type=Path, default=None,
-                    help="directory with apps/registry.yaml + policies/ (default $CISD_CONFIG_DIR, else this release)")
+                    help="directory with apps/registry.yaml + policies/ (default $CICD_CONFIG_DIR, else this release)")
     ap.add_argument("--tools-dir", type=Path, default=ROOT / "tools")
     ap.add_argument("--repo-url", default=os.environ.get("APP_URL", ""),
                     help="URL of the repository being scanned (identity check); default $APP_URL")
     ap.add_argument("--settings-file", type=Path,
-                    help="where to write the settings (default $AGENT_TEMPDIRECTORY/cisd-settings-<target>.env)")
+                    help="where to write the settings (default $AGENT_TEMPDIRECTORY/cicd-settings-<target>.env)")
     ap.add_argument("--env-file", type=Path, help="also write the variables as KEY=VALUE lines (tests)")
     ap.add_argument("--today")
     args = ap.parse_args(argv)
@@ -145,7 +145,7 @@ def main(argv: list[str] | None = None) -> int:
 
     known_tools = gate.discover_tools(args.tools_dir)
     env_lines: list[str] = []
-    config_dir = args.config_dir or Path(_val(os.environ.get("CISD_CONFIG_DIR")) or ROOT)
+    config_dir = args.config_dir or Path(_val(os.environ.get("CICD_CONFIG_DIR")) or ROOT)
     try:
         registry, switches = load_config(config_dir, known_tools, today)
     except ConfigVersionError as exc:
@@ -159,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
         return fail(str(exc))
     app = registry.app(args.app)
     if app is None:
-        return fail(f"application {args.app!r} is not registered in cisd-security apps/registry.yaml - "
+        return fail(f"application {args.app!r} is not registered in cicd-security apps/registry.yaml - "
                     "ask the security team to onboard it")
 
     # The calling pipeline chooses appName; make sure it is really that app's
@@ -171,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
     expected = app.repo_path.lower()
     if not same_repo(actual, expected):
         return fail(f"this pipeline scans repository '{actual}' but appName '{app.name}' is registered for "
-                    f"'{expected}'. Use the appName of this repository (apps/registry.yaml in cisd-security).")
+                    f"'{expected}'. Use the appName of this repository (apps/registry.yaml in cicd-security).")
 
     mode = resolve_mode(args.mode, _val(os.environ.get("BUILD_REASON")))
     candidate = app.tools if args.target == "source" else app.image["tools"]
@@ -189,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
         return fail(f"apps/registry.yaml settings {unknown} are not read by any tool "
                     f"(declare them in TOOL_SETTINGS of the plugin's tool.env)")
     settings_file = args.settings_file or Path(
-        _val(os.environ.get("AGENT_TEMPDIRECTORY")) or "/tmp") / f"cisd-settings-{args.target}.env"
+        _val(os.environ.get("AGENT_TEMPDIRECTORY")) or "/tmp") / f"cicd-settings-{args.target}.env"
     settings_file.parent.mkdir(parents=True, exist_ok=True)
     settings_file.write_text(
         "# Written by scripts/resolve_app.py - every knob is set, empty = plugin default\n"
@@ -198,13 +198,13 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     setvar("APP_NAME", app.name, env_lines)
-    setvar("CISD_CONFIG_DIR", str(config_dir), env_lines)
+    setvar("CICD_CONFIG_DIR", str(config_dir), env_lines)
     setvar("SCAN_MODE", mode, env_lines)
     setvar("DEFAULT_BRANCH", app.default_branch, env_lines)
     setvar("SCAN_TOOLS", " ".join(tools), env_lines)
     setvar("SCAN_TOOLS_PADDED", f" {' '.join(tools)} ", env_lines)
     setvar("IMAGE_REQUIRED", "true" if app.image["required"] else "false", env_lines)
-    setvar("CISD_SETTINGS_FILE", str(settings_file), env_lines)
+    setvar("CICD_SETTINGS_FILE", str(settings_file), env_lines)
     if args.env_file:
         with args.env_file.open("a", encoding="utf-8") as fh:
             fh.write("".join(line + "\n" for line in env_lines))

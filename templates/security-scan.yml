@@ -5,7 +5,7 @@
 #   security-full.yml  weekly full scan (whole git history)
 #   security-ci.yml    push scan for apps without their own pipeline (managed)
 #
-# Their YAML lives in cisd-security, so app teams cannot change them: the PR
+# Their YAML lives in cicd-security, so app teams cannot change them: the PR
 # gate stays trustworthy even if an app's own pipeline is modified. The scan
 # itself is the same module the envelope uses.
 #

@@ -536,7 +536,7 @@ class Quickstart:
             if not process:
                 raise AzureError(0, "no default process template found")
             op = self.c.call("POST", self.c.org("projects"), {
-                "name": name, "description": "Created by cisd-security quickstart",
+                "name": name, "description": "Created by cicd-security quickstart",
                 "capabilities": {"versioncontrol": {"sourceControlType": "Git"},
                                  "processTemplate": {"templateTypeId": process["id"]}}})
             for _ in range(60):
@@ -945,7 +945,7 @@ class Quickstart:
 
         self.log(f"\n[2/8] Security repository {sec.path}")
         tree = build_security_tree(cfg)
-        sec_tip = self.sync(sec, "main", tree, "cisd-security quickstart: demo configuration", delete_others=True)
+        sec_tip = self.sync(sec, "main", tree, "cicd-security quickstart: demo configuration", delete_others=True)
         self.set_default_branch(sec)
         self.ensure_tag(sec, cfg.tag, sec_tip)
 
@@ -962,8 +962,8 @@ class Quickstart:
             self.ensure_pipeline(sec.project, f"sec-{app.name}-full", f"\\security\\{app.name}", sec,
                                  f"/apps/{app.name}/security-full.yml")
             self.ensure_pipeline(app.ref.project, app.name, "\\", app.ref, "/azure-pipelines.yml")
-        self.ensure_pipeline(sec.project, "cisd-security-selftest", "\\security", sec, "/pipelines/selftest.yml")
-        self.ensure_pipeline(sec.project, "cisd-security-compliance", "\\security", sec, "/pipelines/compliance-audit.yml")
+        self.ensure_pipeline(sec.project, "cicd-security-selftest", "\\security", sec, "/pipelines/selftest.yml")
+        self.ensure_pipeline(sec.project, "cicd-security-compliance", "\\security", sec, "/pipelines/compliance-audit.yml")
 
         self.log("\n[5/8] Permissions")
         for app in cfg.apps:
@@ -991,7 +991,7 @@ class Quickstart:
                     self.log(f"  ~ {app.name}: runs by itself (CI trigger) when its update PR is merged")
                 else:
                     self.queue(app.name)
-            for name in [f"sec-{a.name}-full" for a in cfg.apps] + ["cisd-security-selftest"]:
+            for name in [f"sec-{a.name}-full" for a in cfg.apps] + ["cicd-security-selftest"]:
                 self.queue(name)
         else:
             self.log("  (disabled in the config)")
@@ -1000,7 +1000,7 @@ class Quickstart:
         for link in self.links:
             self.log(f"  {link}")
         self.log("\nNot automated: the compliance audit needs a read-only PAT in the secret variable COMPLIANCE_PAT"
-                 " of cisd-security-compliance (docs/compliance.md).")
+                 " of cicd-security-compliance (docs/compliance.md).")
         self.log("Not automated (see docs/required-template-check.md): Required template check on the"
                  f" environment(s) {', '.join(a.name + '-dev' for a in cfg.apps if a.image) or '-'}"
                  " - they are created by the first deployment run.")
@@ -1064,8 +1064,8 @@ class Cleanup(Quickstart):
                        (app.ref.project, app.name, lambda d, r=app_repo: (
                            (d.get("process") or {}).get("yamlFilename") == "/azure-pipelines.yml"
                            and (not r or (d.get("repository") or {}).get("id") == r)))]
-        wanted += [(sec.project, "cisd-security-selftest", is_security),
-                   (sec.project, "cisd-security-compliance", is_security)]
+        wanted += [(sec.project, "cicd-security-selftest", is_security),
+                   (sec.project, "cicd-security-compliance", is_security)]
         ids: dict[str, int] = {}
         for project, name, ours in wanted:
             for d in self.definitions(project, name):

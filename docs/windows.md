@@ -1,4 +1,4 @@
-# Làm việc với cisd-security trên Windows
+# Làm việc với cicd-security trên Windows
 
 Repo không cần `make`. Mọi tác vụ đều chạy qua `tasks.py` bằng Python:
 
@@ -35,13 +35,13 @@ Trên Windows, `py tasks.py test` chạy được các test của gate và gener
 
 ## Cách 2: Không cài được Python, chạy generator trên Azure
 
-1. Tạo pipeline `cisd-security-generate` từ `/pipelines/generate.yml`. Chỉ cần làm một lần.
+1. Tạo pipeline `cicd-security-generate` từ `/pipelines/generate.yml`. Chỉ cần làm một lần.
 2. Sửa `apps/registry.yaml` trên một branch (có thể sửa ngay trên web của Azure Repos hoặc GitHub), rồi push.
-3. Chạy tay `cisd-security-generate` trên branch đó.
+3. Chạy tay `cicd-security-generate` trên branch đó.
 4. Tải artifact `generated-apps`. Copy thư mục `apps/` và `modules/generated/` trong đó đè vào repo, hoặc chạy `git apply generated.patch`.
 5. Commit và push. Pipeline `selftest` sẽ xác nhận mọi thứ đã đồng bộ.
 
-Pipeline này không push code, nên build service không cần quyền ghi vào cisd-security.
+Pipeline này không push code, nên build service không cần quyền ghi vào cicd-security.
 
 ## Lưu ý khi commit từ Windows
 

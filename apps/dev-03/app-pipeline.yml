@@ -3,7 +3,7 @@
 # Starter pipeline for dev-03: copy it to the ROOT of the dev-01/dev-03
 # repository as azure-pipelines.yml, then replace the example stages with your own.
 #
-# The security stages (scan + gate) are injected by cisd-security/templates/envelope.yml.
+# The security stages (scan + gate) are injected by cicd-security/templates/envelope.yml.
 # Keep `extends`, `appName` and the `security` resource exactly as they are: changes
 # to this file require Security team approval, and deployments to protected
 # environments are refused for pipelines that do not extend the envelope.
@@ -17,7 +17,7 @@ resources:
   repositories:
     - repository: security          # alias used by the envelope - do not rename
       type: git
-      name: dev-01/cisd-security
+      name: dev-01/cicd-security
       ref: refs/tags/v2
 
 extends:

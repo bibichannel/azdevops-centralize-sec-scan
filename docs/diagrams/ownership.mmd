@@ -2,7 +2,7 @@ flowchart LR
     subgraph APP["Repo ứng dụng · team app"]
         P["azure-pipelines.yml<br/>các bước build và deploy"]
     end
-    subgraph SEC["Repo cisd-security · team Security"]
+    subgraph SEC["Repo cicd-security · team Security"]
         T["Envelope + scanner<br/>pin theo tag"]
         C[("Registry + policy<br/>đọc từ nhánh main")]
     end

@@ -54,7 +54,7 @@ class ResolveTestCase(unittest.TestCase):
         self.settings = self.dir / "settings.env"
         self.report_dir = self.dir / "reports"
         self._env = dict(os.environ)
-        for k in ("TF_BUILD", "BUILD_REASON", "APP_URL", "CISD_CONFIG_DIR"):
+        for k in ("TF_BUILD", "BUILD_REASON", "APP_URL", "CICD_CONFIG_DIR"):
             os.environ.pop(k, None)
         os.environ["REPORT_DIR"] = str(self.report_dir)
 
@@ -124,7 +124,7 @@ class TestResolve(ResolveTestCase):
         r = subprocess.run(
             ["bash", "-c", f'source "{ROOT}/scripts/common.sh"; load_scan_settings; '
                            'echo "cache=${TRIVY_CACHE_DIR:-default} inline=${ALLOW_INLINE_SUPPRESSIONS}"'],
-            env={**os.environ, "CISD_SETTINGS_FILE": str(self.settings),
+            env={**os.environ, "CICD_SETTINGS_FILE": str(self.settings),
                  "TRIVY_CACHE_DIR": "/home/vsts/work/1/s/app/fake-db", "ALLOW_INLINE_SUPPRESSIONS": "true"},
             capture_output=True, text=True)
         self.assertEqual(r.stdout.strip(), "cache=default inline=false", r.stderr)
@@ -138,10 +138,10 @@ class TestResolve(ResolveTestCase):
 
     def test_settings_file_mandatory_on_azure(self):
         r = subprocess.run(["bash", "-c", f'source "{ROOT}/scripts/common.sh"; load_scan_settings'],
-                           env={**os.environ, "TF_BUILD": "True", "CISD_SETTINGS_FILE": ""},
+                           env={**os.environ, "TF_BUILD": "True", "CICD_SETTINGS_FILE": ""},
                            capture_output=True, text=True)
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("CISD_SETTINGS_FILE", r.stdout)
+        self.assertIn("CICD_SETTINGS_FILE", r.stdout)
 
 
 def release_app():
@@ -155,7 +155,7 @@ def release_app():
 class TestConfigSource(ResolveTestCase):
     def test_config_dir_is_exported_for_the_gate(self):
         self.assertEqual(self.run_resolve(), 0, self.stderr)
-        self.assertEqual(self.vars()["CISD_CONFIG_DIR"], str(self.config))
+        self.assertEqual(self.vars()["CICD_CONFIG_DIR"], str(self.config))
 
     def test_newer_schema_falls_back_to_release_configuration(self):
         self.registry.write_text(REGISTRY.replace("version: 2", "version: 3"))
@@ -163,7 +163,7 @@ class TestConfigSource(ResolveTestCase):
         code = self.run_resolve(app=name, url=url)
         self.assertEqual(code, 0, self.stderr)
         self.assertIn("schema version 3", self.stderr)
-        self.assertEqual(self.vars()["CISD_CONFIG_DIR"], str(ROOT))
+        self.assertEqual(self.vars()["CICD_CONFIG_DIR"], str(ROOT))
 
     def test_missing_config_falls_back(self):
         shutil.rmtree(self.config)
@@ -247,7 +247,7 @@ class TestLoadConfig(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
-        origin = base / "cisd-security.git"
+        origin = base / "cicd-security.git"
         self.git(base, "init", "--quiet", "--bare", "-b", "main", str(origin))
         work = base / "work"
         self.git(base, "clone", "--quiet", str(origin), str(work))
@@ -265,7 +265,7 @@ class TestLoadConfig(unittest.TestCase):
         # like `checkout: security` of an app pinned to refs/tags/v2 (fetchDepth 1)
         self.sec = base / "s" / "sec"
         self.git(base, "clone", "--quiet", "--depth", "1", "--branch", "v2", f"file://{origin}", str(self.sec))
-        self.config = base / "cisd-config"
+        self.config = base / "cicd-config"
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -274,7 +274,7 @@ class TestLoadConfig(unittest.TestCase):
         shutil.copy(ROOT / "scripts" / "load-config.sh", self.sec / "load-config.sh")
         shutil.copy(ROOT / "scripts" / "common.sh", self.sec / "common.sh")
         full = {k: v for k, v in os.environ.items() if k != "TF_BUILD"}
-        full.update(SEC_DIR=str(self.sec), CISD_CONFIG_DIR=str(self.config), **env)
+        full.update(SEC_DIR=str(self.sec), CICD_CONFIG_DIR=str(self.config), **env)
         return subprocess.run(["bash", str(self.sec / "load-config.sh")], env=full, capture_output=True, text=True)
 
     def test_configuration_comes_from_main(self):
@@ -285,13 +285,13 @@ class TestLoadConfig(unittest.TestCase):
         self.assertIn("configuration: refs/heads/main", r.stdout)
 
     def test_unreachable_branch_leaves_release_configuration(self):
-        r = self.load(CISD_CONFIG_REF="refs/heads/does-not-exist")
+        r = self.load(CICD_CONFIG_REF="refs/heads/does-not-exist")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("using the configuration of the pinned release", r.stderr)
         self.assertFalse((self.config / "apps" / "registry.yaml").exists())   # resolve_app.py falls back
 
     def test_only_branch_refs(self):
-        r = self.load(CISD_CONFIG_REF="refs/tags/v2")
+        r = self.load(CICD_CONFIG_REF="refs/tags/v2")
         self.assertNotEqual(r.returncode, 0)
 
 
@@ -311,8 +311,8 @@ class TestSetupPython(unittest.TestCase):
             r = subprocess.run(["bash", str(sec / "scripts" / "setup-python.sh")], env=env,
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            self.assertIn(f"##vso[task.prependpath]{tmp}/cisd-venv/bin", r.stdout)
-            self.assertTrue((tmp / "cisd-venv" / "bin" / "python").exists())
+            self.assertIn(f"##vso[task.prependpath]{tmp}/cicd-venv/bin", r.stdout)
+            self.assertTrue((tmp / "cicd-venv" / "bin" / "python").exists())
 
 
     def test_explains_why_no_python_is_usable(self):

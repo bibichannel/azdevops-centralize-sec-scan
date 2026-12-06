@@ -10,13 +10,13 @@ projects: [dev-01, dev-02]
 
 # Repositories that are knowingly not scanned (docs, archives, the security repo).
 ignore_repos:
-  - dev-01/cisd-security
+  - dev-01/cicd-security
 
 # Envelope releases app pipelines may use (resources.repositories.security.ref).
 allowed_envelope_refs:
   - refs/tags/v2
 
-# Envelope versions accepted in the expanded YAML (CISD_ENVELOPE_VERSION).
+# Envelope versions accepted in the expanded YAML (CICD_ENVELOPE_VERSION).
 allowed_envelope_versions: ["2.0.0"]
 
 # Path of the app pipeline in each app repository.

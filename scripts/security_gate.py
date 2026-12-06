@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Central security gate of the cisd-security modules.
+"""Central security gate of the cicd-security modules.
 
 Reads the reports written by the scanner plugins (tools/<name>/), normalises
 every finding to one severity scale, applies time-boxed exceptions and decides
@@ -19,7 +19,7 @@ Report formats (TOOL_FORMAT in tools/<name>/tool.env):
 Design rules:
   * Fail closed: a missing/unparsable report, a scanner that exited with an
     error, or a tool without a policy entry fails the gate (even in audit mode).
-  * Thresholds, exceptions and switches live only in cisd-security, never in
+  * Thresholds, exceptions and switches live only in cicd-security, never in
     application repos.
 
 Exit codes:
@@ -992,7 +992,7 @@ def render_markdown(result: GateResult, max_rows: int) -> str:
         lines += [
             "### Repository-level suppression files were ignored",
             "",
-            "Suppressions must be requested as exceptions in cisd-security (`policies/exceptions*.yaml`).",
+            "Suppressions must be requested as exceptions in cicd-security (`policies/exceptions*.yaml`).",
             "",
         ]
         lines += [f"- `{_md(p)}`" for p in neutralized]
@@ -1016,7 +1016,7 @@ def render_markdown(result: GateResult, max_rows: int) -> str:
     lines += [
         "---",
         "Fix the blocking findings and push again. If a finding is a false positive or an accepted risk, "
-        "request a time-boxed exception from the security team (cisd-security `policies/exceptions*.yaml`).",
+        "request a time-boxed exception from the security team (cicd-security `policies/exceptions*.yaml`).",
     ]
     return "\n".join(lines) + "\n"
 
@@ -1113,7 +1113,7 @@ def build_metrics(result: GateResult, reports_dir: Path, tools: Iterable[str], e
         "mode": result.mode,
         "enforcement": result.enforcement,
         "decision": result.decision,
-        "envelope_version": env.get("CISD_ENVELOPE_VERSION") or None,
+        "envelope_version": env.get("CICD_ENVELOPE_VERSION") or None,
         "pipeline": {
             "project": env.get("SYSTEM_TEAMPROJECT"),
             "definition": env.get("BUILD_DEFINITIONNAME"),

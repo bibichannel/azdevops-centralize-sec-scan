@@ -7,7 +7,7 @@ Với mô hình này, gắn check lên:
 - **Environment** dùng để deploy (`dev-01-prod`, `dev-01-dev`, …)
 - **Service connection** dùng để deploy hoặc push image (Azure Resource Manager, Kubernetes, container registry)
 
-Check yêu cầu: repository `<project security>/cisd-security`, ref `refs/tags/v2`, path `templates/envelope.yml`.
+Check yêu cầu: repository `<project security>/cicd-security`, ref `refs/tags/v2`, path `templates/envelope.yml`.
 
 ## Giới hạn cần biết
 
@@ -22,7 +22,7 @@ Check yêu cầu: repository `<project security>/cisd-security`, ref `refs/tags/
 | Trường | Giá trị |
 |---|---|
 | Repository type | Azure Repos |
-| Repository | `<project security>/cisd-security` |
+| Repository | `<project security>/cicd-security` |
 | Ref | `refs/tags/v2` |
 | Path to required template | `templates/envelope.yml` |
 
@@ -63,7 +63,7 @@ resource "azuredevops_check_required_template" "envelope_prod" {
 
   required_template {
     repository_type = "azuregit"
-    repository_name = "<project security>/cisd-security"
+    repository_name = "<project security>/cicd-security"
     repository_ref  = "refs/tags/v2"
     template_path   = "templates/envelope.yml"
   }

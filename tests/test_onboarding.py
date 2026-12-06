@@ -33,7 +33,7 @@ class TestOnboarding(unittest.TestCase):
         self.assertIn("az pipelines create --name sec-dev-02-pr", out)
         self.assertIn("az pipelines create --name sec-dev-02-full", out)
         self.assertNotIn("sec-dev-02-ci", out)                       # the app pipeline does the push scan
-        self.assertIn("--project Proj --repository cisd-security ", out)
+        self.assertIn("--project Proj --repository cicd-security ", out)
         self.assertIn("az repos policy build create", out)
         self.assertIn("--build-definition-id '<sec-dev-02-pr-id>'", out)
         self.assertIn("az repos policy required-reviewer create", out)
@@ -49,17 +49,17 @@ class TestOnboarding(unittest.TestCase):
     def test_security_project_defaults_to_registry(self):
         r = onboard("- name: dev-02\n  pipeline: managed\n")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("--project Sec --repository cisd-security ", r.stdout)   # full scan next to cisd-security
+        self.assertIn("--project Sec --repository cicd-security ", r.stdout)   # full scan next to cicd-security
 
     def test_app_in_other_project_only_pr_pipeline_goes_there(self):
         r = onboard("- name: dev-02\n  project: Shop\n  pipeline: managed\n", sec_project="Security Team")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("az pipelines create --name sec-dev-02-pr --folder-path '\\security\\dev-02' --project Shop "
-                      "--repository https://dev.azure.com/acme/Security%20Team/_git/cisd-security", r.stdout)
+                      "--repository https://dev.azure.com/acme/Security%20Team/_git/cicd-security", r.stdout)
         self.assertIn("az repos policy build create --project Shop", r.stdout)
         for mode in ("ci", "full"):
             self.assertIn(f"az pipelines create --name sec-dev-02-{mode} --folder-path '\\security\\dev-02' "
-                          "--project 'Security Team' --repository cisd-security ", r.stdout)
+                          "--project 'Security Team' --repository cicd-security ", r.stdout)
         self.assertIn("give 'Security Team Build Service (acme)' access to project 'Shop'", r.stdout)
         self.assertIn("give 'Shop Build Service (acme)' access to project 'Security Team'", r.stdout)
 

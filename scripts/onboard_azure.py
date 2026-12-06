@@ -8,10 +8,10 @@
 
 What it does (idempotent - existing pipelines / policies are reused):
   1. creates the SECURITY-OWNED pipelines from apps/<app>/security-*.yml of the
-     cisd-security repo, in folder \\security\\<app>:
+     cicd-security repo, in folder \\security\\<app>:
        - sec-<app>-pr    PR gate. In the APP's project, because a Build Validation
                          policy can only reference a pipeline of the repository's
-                         own project (it still reads its YAML from cisd-security)
+                         own project (it still reads its YAML from cicd-security)
        - sec-<app>-full  weekly full scan, in the security project
        - sec-<app>-ci    push scan, only for `pipeline: managed` apps, security project
   2. Build Validation policy (Required) on the app's default branch -> sec-<app>-pr
@@ -27,7 +27,7 @@ of each pipeline, and creating the app's own pipeline from /azure-pipelines.yml
 
 Prerequisites: az CLI + azure-devops extension (`az extension add -n azure-devops`),
 `az login` (or AZURE_DEVOPS_EXT_PAT), permission to create pipelines and to edit
-branch policies, and the generated files merged into cisd-security's default branch.
+branch policies, and the generated files merged into cicd-security's default branch.
 
 NOTE: written against the documented az devops commands but not yet run against
 a real organisation - run without --apply first and review the commands.
@@ -89,7 +89,7 @@ def describe(app: str, registry: str | None = None) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--org", required=True, help="https://dev.azure.com/<org>")
-    ap.add_argument("--sec-project", help="project of the cisd-security repository (default: registry security.project)")
+    ap.add_argument("--sec-project", help="project of the cicd-security repository (default: registry security.project)")
     ap.add_argument("--sec-repo", help="security repository (default: registry security.repository)")
     ap.add_argument("--pipeline-reviewers", help="security group e-mail / id: required reviewer of /azure-pipelines.yml")
     ap.add_argument("--pipeline-path", default="/azure-pipelines.yml")
@@ -187,7 +187,7 @@ def main() -> int:
                 "--branch", cfg["default_branch"],
                 "--path-filter", args.pipeline_path,
                 "--required-reviewer-ids", args.pipeline_reviewers,
-                "--message", "Pipeline changes need Security team approval (cisd-security envelope)",
+                "--message", "Pipeline changes need Security team approval (cicd-security envelope)",
                 "--blocking", "true",
                 "--enabled", "true",
             )

@@ -123,8 +123,8 @@ Mô hình đầu tiên (Security sở hữu toàn bộ pipeline pr/ci/full của
 ## ADR-6: Cấu hình được giải quyết lúc chạy, từ `main`
 
 Pipeline của app chỉ truyền `appName`. Bước đầu của mọi job bảo mật (`modules/steps/resolve.yml`):
-1. `load-config.sh` lấy `apps/registry.yaml` + `policies/` từ `main` của cisd-security, trong khi code (template, script, tool) là bản ở tag mà app pin.
-2. `resolve_app.py` đối chiếu `appName` với URL repo đang chạy, chọn tool (trừ tool bị switch `off`), chế độ (pr/ci theo `Build.Reason`), và ghi **mọi** setting mà scanner đọc vào một file (`CISD_SETTINGS_FILE`). Script scan nạp lại file này ngay trước khi chạy, nên biến bị tiêm từ pipeline của app bị ghi đè.
+1. `load-config.sh` lấy `apps/registry.yaml` + `policies/` từ `main` của cicd-security, trong khi code (template, script, tool) là bản ở tag mà app pin.
+2. `resolve_app.py` đối chiếu `appName` với URL repo đang chạy, chọn tool (trừ tool bị switch `off`), chế độ (pr/ci theo `Build.Reason`), và ghi **mọi** setting mà scanner đọc vào một file (`CICD_SETTINGS_FILE`). Script scan nạp lại file này ngay trước khi chạy, nên biến bị tiêm từ pipeline của app bị ghi đè.
 
 Vì sao: một exception, một kill switch hay một policy chặt hơn phải có hiệu lực ở lần chạy tiếp theo, không thể chờ hàng chục team đổi tag. Ngược lại, thay đổi về logic (template, script) đi theo tag để không làm hỏng mọi pipeline cùng lúc. Cấu hình có `version`; release cũ gặp schema mới thì dùng cấu hình của chính nó (warning) thay vì fail mọi pipeline ([releasing.md](releasing.md)).
 

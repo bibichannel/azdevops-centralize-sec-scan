@@ -61,7 +61,7 @@ Các result bị tool tự đánh dấu suppressed (ví dụ do inline comment) 
        warn_on: [MEDIUM]
    ```
    Một tool chưa có policy thì **không được phép chạy**: gate báo lỗi, và lệnh `python tasks.py check` cũng fail.
-3. Chạy `python tasks.py generate && python tasks.py check && python tasks.py test` (generate thêm step cho tool vào `modules/generated/`), rồi tạo PR vào cisd-security.
+3. Chạy `python tasks.py generate && python tasks.py check && python tasks.py test` (generate thêm step cho tool vào `modules/generated/`), rồi tạo PR vào cicd-security.
 4. Phát hành envelope mới (step của tool nằm trong template, xem [docs/releasing.md](../docs/releasing.md)).
 5. Bật tool cho các app đã dùng release mới, qua `extra_tools: [hadolint]`.
 6. Nếu muốn rollout an toàn, thêm switch `action: audit` cho tool trong `policies/switches.yaml` vài ngày, hoặc đặt `warn_on` trước.

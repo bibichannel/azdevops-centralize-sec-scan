@@ -1,5 +1,5 @@
 # Central security gate + report publishing. Policies, exceptions and switches
-# come from CISD_CONFIG_DIR (set by the resolve step).
+# come from CICD_CONFIG_DIR (set by the resolve step).
 parameters:
   - name: target
     type: string
@@ -10,11 +10,11 @@ steps:
       set -euo pipefail
       source "$SEC_DIR/scripts/common.sh"
       python "$SEC_DIR/scripts/security_gate.py" \
-        --policy "$CISD_CONFIG_DIR/policies/security-gates.yaml" \
-        --repo-policy "$CISD_CONFIG_DIR/policies/repos/$APP_NAME.yaml" \
-        --exceptions "$CISD_CONFIG_DIR/policies/exceptions.yaml" \
-        --repo-exceptions "$CISD_CONFIG_DIR/policies/exceptions/$APP_NAME.yaml" \
-        --switches "$CISD_CONFIG_DIR/policies/switches.yaml" \
+        --policy "$CICD_CONFIG_DIR/policies/security-gates.yaml" \
+        --repo-policy "$CICD_CONFIG_DIR/policies/repos/$APP_NAME.yaml" \
+        --exceptions "$CICD_CONFIG_DIR/policies/exceptions.yaml" \
+        --repo-exceptions "$CICD_CONFIG_DIR/policies/exceptions/$APP_NAME.yaml" \
+        --switches "$CICD_CONFIG_DIR/policies/switches.yaml" \
         --tools-dir "$SEC_DIR/tools" \
         --tools "$SCAN_TOOLS" \
         --reports-dir "$REPORT_DIR" \

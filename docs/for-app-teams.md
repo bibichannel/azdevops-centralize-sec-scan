@@ -24,7 +24,7 @@ resources:
   repositories:
     - repository: security            # GIỮ NGUYÊN alias này
       type: git
-      name: <project-security>/cisd-security
+      name: <project-security>/cicd-security
       ref: refs/tags/v2               # release do Security team công bố
 
 extends:
@@ -73,7 +73,7 @@ Phần **không được đổi**: `extends.template`, alias `security` và repo
     imageArtifact: image
 ```
 
-**Dấu `/` ở đầu đường dẫn là bắt buộc.** Stage của bạn được expand bên trong `templates/envelope.yml`, nên đường dẫn tương đối sẽ bị tính từ thư mục `templates/` (lỗi *File /templates/modules/steps/save-image.yml not found*). Quy tắc này áp dụng cho mọi template của cisd-security mà bạn dùng bên trong `buildStages` / `deployStages`.
+**Dấu `/` ở đầu đường dẫn là bắt buộc.** Stage của bạn được expand bên trong `templates/envelope.yml`, nên đường dẫn tương đối sẽ bị tính từ thư mục `templates/` (lỗi *File /templates/modules/steps/save-image.yml not found*). Quy tắc này áp dụng cho mọi template của cicd-security mà bạn dùng bên trong `buildStages` / `deployStages`.
 
 `save-image` chạy `docker save` thành `image.tar` kèm `image-metadata.json` (commit, sha256) và publish thành pipeline artifact. Stage `security_image` tải artifact đó về, kiểm tra sha256, scan bằng Trivy, sinh SBOM, rồi gate. Không cần registry.
 
@@ -97,7 +97,7 @@ Nếu Security team đặt `image.required: true` cho app của bạn mà pipeli
 |---|---|---|
 | Không đặt tên stage `security_source` / `security_image` | Tên dành riêng | Run không bắt đầu, lỗi `errors/stage-names-...-are-reserved.yml: File not found` |
 | Job `deployment:` phải nằm trong `deployStages` | Deploy phải chờ scan image | Run không bắt đầu, lỗi `errors/deployment-jobs-must-be-in-deployStages-not-buildStages.yml` |
-| Template của cisd-security dùng bên trong stage phải có đường dẫn tuyệt đối: `/modules/...@security` | Stage được expand trong `templates/envelope.yml` | `File /templates/modules/... not found` |
+| Template của cicd-security dùng bên trong stage phải có đường dẫn tuyệt đối: `/modules/...@security` | Stage được expand trong `templates/envelope.yml` | `File /templates/modules/... not found` |
 | `dependsOn` phải là **danh sách** (`dependsOn: [build]`) | Envelope ghép thêm `security_source` vào danh sách | Lỗi compile |
 | Stage không có `dependsOn` chỉ phụ thuộc vào stage bảo mật | Không còn mặc định "phụ thuộc stage ngay trước" | Các stage chạy song song. Muốn chạy nối tiếp thì ghi `dependsOn` rõ ràng |
 

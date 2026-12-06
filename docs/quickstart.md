@@ -50,7 +50,7 @@ Script **idempotent**: lỗi giữa chừng thì sửa rồi chạy lại, nhữ
 | 1. Project, repo | Tạo `commercial-web-app`, `app-01`, `app-02`… nếu chưa có |
 | 2. Repo security | Push repo này lên `main` (registry và compliance được viết lại cho `app-01`, `app-02`; file generated được sinh lại), tag `v2` |
 | 3. Repo app | Push app mẫu sạch (`examples/quickstart-app`) + `azure-pipelines.yml` extends envelope. `app-01` có Dockerfile, build image, `save-image` và stage deploy demo |
-| 4. Pipeline | `sec-app-01-pr` (project `commercial-web-app`), `sec-app-02-pr`, `sec-*-full`, `cisd-security-selftest`, `cisd-security-compliance` (project `security-centralization`), pipeline `app-01`, `app-02` |
+| 4. Pipeline | `sec-app-01-pr` (project `commercial-web-app`), `sec-app-02-pr`, `sec-*-full`, `cicd-security-selftest`, `cicd-security-compliance` (project `security-centralization`), pipeline `app-01`, `app-02` |
 | 5. Quyền | Build service của mỗi project được **Read** repo bên kia (cross-project); pipeline được authorize dùng repo, nên không cần bấm *Permit* |
 | 6. Branch policy | `main` của mỗi app: Build Validation **Required** `sec-<app>-pr` + required reviewer (chính bạn) trên `/azure-pipelines.yml` |
 | 7. PR thử | Nhánh `test/security-gate` chứa code cố tình có lỗi (`examples/dev-01-smoke` + một token GitHub **giả**), mỗi app một PR |
@@ -66,12 +66,12 @@ Cuối output là các link tới pipeline và PR. Project/repo mà script **t�
 | Run `app-01` trên `main` | `Security - source` pass → `Build and test` → `Security - image` (Trivy image + SBOM) → `Deploy (demo)` |
 | Run `app-02` | `Security - source` pass → build → `Security - image`: "no image to scan" |
 | `sec-*-full` | Pass (code sạch, quét toàn bộ lịch sử) |
-| `cisd-security-selftest` | Pass |
+| `cicd-security-selftest` | Pass |
 
 Thử thêm:
 - Sửa `azure-pipelines.yml` của app qua PR: required reviewer xuất hiện.
 - Đặt `condition: always()` cho stage build rồi push code lỗi lên `main` qua PR: build vẫn không chạy.
-- Chạy `cisd-security-compliance` sau khi tạo secret variable `COMPLIANCE_PAT` (PAT chỉ đọc) cho pipeline đó. Thiếu biến này, audit chạy bằng job token và báo `repository ... not found` cho mọi app ([compliance.md](compliance.md#cài-đặt)).
+- Chạy `cicd-security-compliance` sau khi tạo secret variable `COMPLIANCE_PAT` (PAT chỉ đọc) cho pipeline đó. Thiếu biến này, audit chạy bằng job token và báo `repository ... not found` cho mọi app ([compliance.md](compliance.md#cài-đặt)).
 - Required template check trên environment `app-01-dev` (được tạo ở lần deploy đầu tiên): [required-template-check.md](required-template-check.md).
 
 ## 5. Dọn dẹp

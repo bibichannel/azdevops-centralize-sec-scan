@@ -52,7 +52,7 @@ SEMGREP_FINDINGS = {
             "extra": {"severity": "ERROR", "message": "shell=True | dangerous", "metadata": {}},
         },
         {
-            "check_id": "cisd.python.requests-without-timeout",
+            "check_id": "cicd.python.requests-without-timeout",
             "path": "./client.py",
             "start": {"line": 3},
             "extra": {"severity": "WARNING", "message": "no timeout"},
@@ -683,11 +683,11 @@ class TestMetricsAndTarget(GateTestCase):
     def test_metrics_written(self):
         self.clean_reports()
         (self.reports / "semgrep.duration").write_text("12\n")
-        gate.os.environ["CISD_ENVELOPE_VERSION"] = "2.0.0"
+        gate.os.environ["CICD_ENVELOPE_VERSION"] = "2.0.0"
         try:
             self.assertEqual(self.run_gate(extra=["--target", "source"]), 0)
         finally:
-            gate.os.environ.pop("CISD_ENVELOPE_VERSION")
+            gate.os.environ.pop("CICD_ENVELOPE_VERSION")
         m = json.loads((self.reports / "metrics.json").read_text())
         self.assertEqual((m["schema"], m["app"], m["target"], m["decision"]), (1, "dev-01", "source", "PASSED"))
         self.assertEqual(m["tools"]["semgrep"]["duration_seconds"], 12.0)

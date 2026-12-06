@@ -31,7 +31,7 @@ variables:
   - name: REPORT_DIR
     value: $(Build.ArtifactStagingDirectory)/security-reports
   - name: IMAGE_DIR
-    value: $(Pipeline.Workspace)/cisd-image
+    value: $(Pipeline.Workspace)/cicd-image
   - name: SCAN_MODE_REQUESTED
     value: ${{ parameters.mode }}
   - name: SCAN_TARGET
@@ -39,11 +39,11 @@ variables:
   - name: SCAN_PREPARED
     value: 'false'
   # Configuration (apps/registry.yaml, policies/) comes from this branch of
-  # cisd-security, code from the pinned release: see scripts/load-config.sh.
-  - name: CISD_CONFIG_REF
+  # cicd-security, code from the pinned release: see scripts/load-config.sh.
+  - name: CICD_CONFIG_REF
     value: refs/heads/main
-  - name: CISD_CONFIG_DIR
-    value: $(Agent.TempDirectory)/cisd-config
+  - name: CICD_CONFIG_DIR
+    value: $(Agent.TempDirectory)/cicd-config
 
   # Branch / commit / URL of the scanned repository. resolve_app.py checks the
   # URL against apps/registry.yaml (an app cannot claim another app's name).
@@ -66,7 +66,7 @@ variables:
 
   # Neutralise environment variables a calling pipeline could set to change
   # what our scripts and docker execute. Scanner settings are reset separately
-  # from the registry (CISD_SETTINGS_FILE, see scripts/resolve_app.py).
+  # from the registry (CICD_SETTINGS_FILE, see scripts/resolve_app.py).
   - name: BASH_ENV
     value: ''
   - name: ENV
@@ -87,5 +87,5 @@ variables:
     value: ''
   - name: DOCKER_CONTEXT
     value: ''
-  - name: CISD_SETTINGS_FILE
+  - name: CICD_SETTINGS_FILE
     value: ''

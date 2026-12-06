@@ -176,7 +176,7 @@ PATHSPECS=()
 read -ra TOOLS <<<"$SCAN_TOOLS"
 for tool in "${TOOLS[@]}"; do
   env_file="$SEC_DIR/tools/$tool/tool.env"
-  [[ -f "$env_file" ]] || die "tool '$tool' is not installed in cisd-security (missing $env_file)"
+  [[ -f "$env_file" ]] || die "tool '$tool' is not installed in cicd-security (missing $env_file)"
   files="$(
     # shellcheck disable=SC1090
     source "$env_file"
@@ -191,10 +191,10 @@ if ((${#PATHSPECS[@]} > 0)); then
 fi
 if ((${#SUPPRESSION_FILES[@]} > 0)); then
   for f in "${SUPPRESSION_FILES[@]}"; do
-    warn "ignoring repo-level suppression file '${f}' - request an exception in cisd-security/policies instead"
+    warn "ignoring repo-level suppression file '${f}' - request an exception in cicd-security/policies instead"
   done
   git rm --quiet -- "${SUPPRESSION_FILES[@]}"
-  git -c user.name="cisd-security pipeline" -c user.email="cisd-security@pipeline.local" \
+  git -c user.name="cicd-security pipeline" -c user.email="cicd-security@pipeline.local" \
     commit --quiet --no-verify -m "ci(security): neutralise repo-level suppression files (local only)"
 fi
 

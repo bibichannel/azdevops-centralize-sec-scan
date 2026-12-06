@@ -62,7 +62,7 @@ class TestTemplateFiles(unittest.TestCase):
                 if TEMPLATE_EXPR.search(ref):
                     continue
                 with self.subTest(file=f.relative_to(ROOT).as_posix(), ref=ref):
-                    if ref.endswith("@security"):          # app pipelines -> cisd-security root
+                    if ref.endswith("@security"):          # app pipelines -> cicd-security root
                         target = ROOT / ref[: -len("@security")].lstrip("/")
                     elif ref.startswith("/"):              # absolute = root of this repository
                         target = ROOT / ref.lstrip("/")
@@ -121,7 +121,7 @@ class TestEnvelope(unittest.TestCase):
     def test_version_matches(self):
         version = (ROOT / "VERSION").read_text().strip()
         for stage in (s for s in self.data["stages"] if isinstance(s, dict) and "stage" in s):
-            var = next(v for v in stage["variables"] if v["name"] == "CISD_ENVELOPE_VERSION")
+            var = next(v for v in stage["variables"] if v["name"] == "CICD_ENVELOPE_VERSION")
             self.assertEqual(var["value"], version, stage["stage"])
         compliance = yaml.safe_load((ROOT / "policies" / "compliance.yaml").read_text())
         self.assertIn(version, compliance["allowed_envelope_versions"])

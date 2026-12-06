@@ -29,7 +29,7 @@ python tasks.py check
 
 **Bước 3 — (tuỳ chọn) rollout mềm:** `policies/repos/dev-05.yaml` với `enforcement: {pr: audit, ci: audit}` trong 1–2 tuần để team dọn backlog.
 
-**Bước 4 — PR vào cisd-security** → `selftest` → 2 reviewer → merge. Registry và policy có hiệu lực ngay (đọc từ `main`).
+**Bước 4 — PR vào cicd-security** → `selftest` → 2 reviewer → merge. Registry và policy có hiệu lực ngay (đọc từ `main`).
 
 **Bước 5 — onboard trên Azure DevOps:**
 
