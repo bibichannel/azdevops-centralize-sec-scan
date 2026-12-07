@@ -37,4 +37,6 @@ This page explains the words that come up across the docs. If you are new to Azu
 - Tag and pinning: a tag is a fixed name attached to one commit, for example `v2`. When an app pipeline pins the envelope to tag `v2`, it always uses the code at that commit, whatever happens on `main`.
 - Compliance audit: a pipeline that runs every day, checks that every app uses the envelope correctly, and reports anything missing or changed.
 - SBOM: a list of every component (libraries, packages) in the code or in an image. You look things up in it when a new vulnerability is announced.
+- SecureOne: the platform where the Security team keeps the findings of every app in one place. After the gate, each security job sends the report of every scanner to SecureOne ([secureone.md](secureone.md)).
+- Asset, asset group: in SecureOne, an asset is one thing being scanned, here one repository on one branch. An asset group puts the assets of one team or product together.
 - PR gate (`sec-<app>-pr`): a pipeline the Security team owns. It runs for every PR into the app's main branch through Build Validation.

@@ -29,6 +29,7 @@ tools/<name>/
 | `TOOL_SUPPRESSION_FILES` | | Files in the app repo that could silence the tool. `prepare-target.sh` neutralises them at every directory level |
 | `TOOL_TARGET` | | `source` (default, scans the app repo checkout) or `image` (scans `$IMAGE_TAR`, runs in the `security_image` stage) |
 | `TOOL_SETTINGS` | | Environment variables the plugin reads beyond the contract (e.g. `SEMGREP_RULESETS`). They can only be set in the registry's `settings`; the scan script reloads them from the registry before running, so the app pipeline cannot inject other values. The registry rejects settings no plugin declares |
+| `TOOL_SECUREONE_SCANNER` | | Scanner name sent to SecureOne with `<tool>.json`, for example `semgrep`. Leave it empty if SecureOne does not accept this report. See [docs/secureone.md](../docs/secureone.md) |
 | `TOOL_DESCRIPTION` | | Short description |
 
 **`run.sh`** is called by `scripts/run-tool.sh` with the environment variables listed in `tools/_template/run.sh`. Rules:

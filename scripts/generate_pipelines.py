@@ -59,6 +59,9 @@ APP_KEYS = {"name", "repository", "project", "default_branch", "pipeline", "ci_b
             "extra_tools", "pool", "timeout_minutes", "full_scan_cron", "settings", "image"}
 IMAGE_KEYS = {"required", "tools"}
 SECURITY_KEYS = {"project", "repository", "envelope_ref"}
+SECUREONE_KEYS = {"enabled", "url", "variable_group", "asset_group", "pull_requests", "verify_tls"}
+VARIABLE_GROUP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]*$")
+ASSET_GROUP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 MODE_HEADER = {
     "pr": [
@@ -125,10 +128,24 @@ class App:
 
 
 @dataclass
+class SecureOne:
+    """Central findings platform (docs/secureone.md). The URL and the options are read at
+    RUN time from the registry; only `enabled` + `variable_group` are compiled into the
+    modules (a template cannot read the registry)."""
+    enabled: bool = False
+    url: str = ""
+    variable_group: str = "cicd-secureone"
+    asset_group: str = ""
+    pull_requests: bool = False
+    verify_tls: bool = True
+
+
+@dataclass
 class Registry:
     security: SecurityRepo
     apps: list[App]
     default_pool: dict[str, Any] = field(default_factory=lambda: {"vmImage": "ubuntu-latest"})
+    secureone: SecureOne = field(default_factory=SecureOne)
 
     def app(self, name: str) -> App | None:
         return next((a for a in self.apps if a.name == name), None)
@@ -236,6 +253,40 @@ def _load_image(defaults: dict, entry: dict, targets: dict[str, str], where: str
     return merged
 
 
+def _asset_group(value: Any, where: str) -> str:
+    if value is None or value == "":
+        return ""
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise RegistryError(f"{where} must be the id of a SecureOne asset group (number or text)")
+    text = str(value).strip()
+    if not ASSET_GROUP_RE.match(text):
+        raise RegistryError(f"{where} {text!r} is not a valid asset group id")
+    return text
+
+
+def _load_secureone(raw: Any) -> SecureOne:
+    if raw is None:
+        return SecureOne()
+    if not isinstance(raw, dict):
+        raise RegistryError("'secureone' must be a mapping")
+    unknown = set(raw) - SECUREONE_KEYS
+    if unknown:
+        raise RegistryError(f"secureone: unknown key(s) {sorted(unknown)}")
+    so = SecureOne(
+        enabled=bool(raw.get("enabled", False)),
+        url=str(raw.get("url") or "").rstrip("/"),
+        variable_group=str(raw.get("variable_group") or "cicd-secureone"),
+        asset_group=_asset_group(raw.get("asset_group"), "secureone.asset_group"),
+        pull_requests=bool(raw.get("pull_requests", False)),
+        verify_tls=bool(raw.get("verify_tls", True)),
+    )
+    if so.enabled and not re.match(r"^https?://[^\s/]+(/[^\s]*)?$", so.url):
+        raise RegistryError(f"secureone.url must look like https://host[:port], got {so.url!r}")
+    if not VARIABLE_GROUP_RE.match(so.variable_group):
+        raise RegistryError(f"secureone.variable_group {so.variable_group!r} is not a valid variable group name")
+    return so
+
+
 def load_registry(path: Path, known_tools: dict[str, str]) -> Registry:
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -328,7 +379,11 @@ def load_registry(path: Path, known_tools: dict[str, str]) -> Registry:
     default_pool = defaults.get("pool", {"vmImage": "ubuntu-latest"})
     if not isinstance(default_pool, dict) or not default_pool:
         raise RegistryError("defaults.pool must be a mapping, e.g. {name: MyPool} or {vmImage: ubuntu-latest}")
-    return Registry(security=security, apps=apps, default_pool=default_pool)
+    secureone = _load_secureone(raw.get("secureone"))
+    if secureone.enabled and not secureone.asset_group:
+        raise RegistryError("secureone is enabled but secureone.asset_group is empty - "
+                            "set the id of the SecureOne asset group")
+    return Registry(security=security, apps=apps, default_pool=default_pool, secureone=secureone)
 
 
 # --------------------------------------------------------------------------- #
@@ -571,6 +626,26 @@ def set_pool(pool: dict[str, Any], root: Path = ROOT) -> list[str]:
     return changed
 
 
+def render_secureone_variables(so: SecureOne) -> str:
+    """Job variables of every security job: the variable group holding the SecureOne
+    token. Compiled in, because a template cannot read the registry."""
+    lines = _header([
+        f"{GENERATED_MARKER} from apps/registry.yaml (secureone) - DO NOT EDIT.",
+        "Included in the variables of every security job (modules/*-scan-job.yml).",
+        "The URL and the upload options are read at run time from the registry.",
+    ])
+    lines.append("variables:")
+    if so.enabled:
+        lines += [
+            f"  - group: {_q(so.variable_group)}   # holds the secret SECUREONE_TOKEN (docs/secureone.md)",
+            "  - name: CICD_SECUREONE",
+            "    value: 'on'",
+        ]
+    else:
+        lines += ["  - name: CICD_SECUREONE", "    value: 'off'"]
+    return "\n".join(lines) + "\n"
+
+
 def generated_files(registry: Registry, targets: dict[str, str]) -> dict[Path, str]:
     files: dict[Path, str] = {}
     for app in registry.apps:
@@ -580,6 +655,7 @@ def generated_files(registry: Registry, targets: dict[str, str]) -> dict[Path, s
             files[app.stub_file()] = render_stub(app, registry.security)
     for target in ("source", "image"):
         files[Path("modules") / "generated" / f"{target}-tools.yml"] = render_tool_steps(target, targets)
+    files[Path("modules") / "generated" / "secureone-variables.yml"] = render_secureone_variables(registry.secureone)
     return files
 
 

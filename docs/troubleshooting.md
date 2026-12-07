@@ -134,6 +134,10 @@ The settings files on `main` moved to a new structure that the app's envelope ve
 
 The registry on `main` turns on a scanner the app's envelope version does not have. Move the app's `ref` to the new version, or only turn that scanner on for apps already on the new version.
 
+### A warning in the "Send reports to SecureOne" step
+
+The reports could not be sent to SecureOne. The gate result is not affected, and the run shows "partially succeeded". The message says why, for example an empty token or an HTTP error. See the list of common problems in [secureone.md](secureone.md#common-problems).
+
 ### `CICD_SETTINGS_FILE is not set`
 
 A scan script ran without the settings step (resolve) before it. This only happens if you put the modules together differently from the envelope. Always use `modules/source-scan-job.yml` and `image-scan-job.yml`.

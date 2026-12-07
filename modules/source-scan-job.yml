@@ -44,6 +44,8 @@ jobs:
           appRepo: ${{ parameters.appRepo }}
           mode: ${{ parameters.mode }}
           target: source
+      # SecureOne token (variable group) when the integration is on (docs/secureone.md)
+      - template: generated/secureone-variables.yml
     steps:
       - checkout: ${{ parameters.securityRepo }}
         path: s/sec

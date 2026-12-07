@@ -15,6 +15,15 @@
 #   repository         repository name (default cicd-security)
 #   envelope_ref       release app pipelines pin (refs/tags/vN), see docs/releasing.md
 #
+# secureone:           central findings platform (docs/secureone.md), optional
+#   enabled            send the raw report of every scanner to SecureOne after the gate
+#   url                SecureOne base URL, as reachable FROM THE AGENTS (no trailing path)
+#   variable_group     variable group (in every project with security jobs) holding the
+#                      SECRET variable SECUREONE_TOKEN (default cicd-secureone)
+#   asset_group        SecureOne asset group id, the same for every app
+#   pull_requests      also send pull request scans (default false)
+#   verify_tls         false only for a test server with a self-signed certificate
+#
 # Per-app keys (all optional except name; defaults come from `defaults`):
 #   name            id used for file names, policy overrides, exceptions, switches and
 #                   the `appName` parameter of the app's pipeline
@@ -50,6 +59,12 @@ security:
   project: dev-01                      # project that holds the cicd-security repository
   repository: cicd-security
   envelope_ref: refs/tags/v2
+
+secureone:
+  enabled: false
+  url: https://secureone.example.com
+  variable_group: cicd-secureone
+  asset_group: ""
 
 defaults:
   project: dev-01                      # Azure DevOps project of the app repos

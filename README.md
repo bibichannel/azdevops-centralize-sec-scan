@@ -77,9 +77,10 @@ cicd-security/
 │   ├── image-scan-job.yml         # image scan job, SBOM and gate
 │   ├── vars.yml                   # variables of the security jobs (override anything the app pipeline sets)
 │   ├── steps/resolve.yml          # reads the registry and the kill switches at run time
-│   ├── steps/gate.yml             # gate and report publishing
+│   ├── steps/gate.yml             # gate, report publishing, sending reports to SecureOne
 │   ├── steps/save-image.yml       # used by app teams to save an image as an artifact
-│   └── generated/*-tools.yml      # generated: one step per scanner
+│   ├── generated/*-tools.yml      # generated: one step per scanner
+│   └── generated/secureone-variables.yml  # generated: SecureOne on or off, and its variable group
 ├── apps/
 │   ├── registry.yaml              # list of apps, what to scan, whether an image is required
 │   └── <app>/                     # generated: security-pr/full(/ci).yml, app-pipeline.yml (starter file)
@@ -96,6 +97,7 @@ cicd-security/
 │   ├── prepare-image-scan.sh      # checks the image file (sha256)
 │   ├── run-tool.sh, sbom.sh       # runs one scanner / produces the SBOM
 │   ├── security_gate.py           # the gate (with kill switches and metrics.json)
+│   ├── secureone_upload.py        # sends the scanner reports to SecureOne
 │   ├── generate_pipelines.py      # generates files from the registry (--check to verify)
 │   ├── compliance_audit.py        # compliance audit through the REST API
 │   ├── onboard_azure.py           # creates pipelines and branch policies with the az CLI
@@ -144,7 +146,7 @@ This README describes the overall model. [design-decisions.md](docs/design-decis
 
 ### 6. Operations
 
-[scaling.md](docs/scaling.md) (about 5 minutes) covers adding apps, adding scanners and per-app settings. [releasing.md](docs/releasing.md) (about 3 minutes) explains how to release a new envelope version without breaking running pipelines. [troubleshooting.md](docs/troubleshooting.md) lists error messages and how to fix them.
+[scaling.md](docs/scaling.md) (about 5 minutes) covers adding apps, adding scanners and per-app settings. [releasing.md](docs/releasing.md) (about 3 minutes) explains how to release a new envelope version without breaking running pipelines. [secureone.md](docs/secureone.md) (about 5 minutes) sends every scanner report to SecureOne, so all findings are kept in one place. [troubleshooting.md](docs/troubleshooting.md) lists error messages and how to fix them.
 
 ### If you only need one part
 
